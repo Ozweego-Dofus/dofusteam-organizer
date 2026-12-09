@@ -322,7 +322,7 @@ class PnjOverlay(QWidget):
         else:
             self.results = []
             self._pack_view = PacksView(self.prefs, self.th, self.thumbs, self.data, self.packs, self.prefs["lang"],
-                                        self._scale, self.prefs["mode"], self.prefs["anti_lag"], self._open_pack_id, compact)
+                                        self._scale, self.prefs["mode"], self._open_pack_id, compact)
             self._pack_view.compact_requested.connect(self._enter_compact)
             self._pack_view.pack_opened.connect(self._on_pack_opened)
             self._pack_view.favs_changed.connect(self._fill_body)
@@ -345,7 +345,7 @@ class PnjOverlay(QWidget):
         favkeys = {f["key"] for f in self.prefs["favs"] if f}
         for i, r0 in enumerate(results):
             r = self._resolve(r0)
-            card = PnjCard(r, self.th, self._scale, self.thumbs, command(r, self.prefs["mode"], self.prefs["anti_lag"]),
+            card = PnjCard(r, self.th, self._scale, self.thumbs, command(r, self.prefs["mode"]),
                            self._mode_label(), is_fav=r0.key in favkeys, corrected=bool(self.prefs.correction(r0.key)))
             card.copy_requested.connect(self.copy_result)
             card.fav_toggled.connect(self._toggle_fav)
@@ -624,7 +624,7 @@ class PnjOverlay(QWidget):
         for i, p in enumerate(self.prefs["custom_pos"]):
             r = Result(key=f"perso:{p['id']}", kind="pos", name=p["name"], area="", x=p["x"], y=p["y"],
                        zaap=nearest_zaap(p["x"], p["y"], self.data.zaaps))
-            card = PnjCard(r, self.th, self._scale, self.thumbs, command(r, self.prefs["mode"], self.prefs["anti_lag"]),
+            card = PnjCard(r, self.th, self._scale, self.thumbs, command(r, self.prefs["mode"]),
                            self._mode_label(), icon_override=p.get("icon") or ICON_POSITION)
             card.copy_requested.connect(self.copy_result)
             card.fav_toggled.connect(lambda r, pid=p["id"]: self._del_custom(pid))
@@ -694,10 +694,6 @@ class PnjOverlay(QWidget):
         lang.setCurrentIndex(self.prefs["lang"])
         lang.currentIndexChanged.connect(lambda: self._set_pref("lang", lang.currentData(), rebuild=True))
         self.body_lay.addWidget(row("Langue des noms", lang))
-        anti = QCheckBox()
-        anti.setChecked(self.prefs["anti_lag"])
-        anti.toggled.connect(lambda v: self._set_pref("anti_lag", v))
-        self.body_lay.addWidget(row("Anti lag (/zaap répété)", anti, "icon_zaap.png"))
         key = KeyCaptureEdit(self.config.get("pnj_overlay_key", "f7"))
         key.setFixedWidth(int(90 * s))
         key.setPlaceholderText("ex : f7")
@@ -715,9 +711,12 @@ class PnjOverlay(QWidget):
             sp.setValue(float(conv[key]))
             sp.valueChanged.connect(lambda v, k=key: (conv.__setitem__(k, float(v)), self.prefs.save()))
             return sp
-        self.body_lay.addWidget(row("Entre deux persos", dspin("between_delay", 0.1, 3), "icon_zaap.png"))
-        self.body_lay.addWidget(row("Attente d'arrivée du chef au zaap", dspin("arrival_delay", 0.5, 20), "icon_zaap.png"))
-        self.body_lay.addWidget(row("Attente après le suivi auto", dspin("follow_delay", 0.2, 10)))
+        rf = QCheckBox()
+        rf.setChecked(bool(conv["refollow"]))
+        rf.toggled.connect(lambda v: (conv.__setitem__("refollow", bool(v)), self.prefs.save()))
+        self.body_lay.addWidget(row("Relancer le suivi après l'arrivée (s'il bug)", rf))
+        self.body_lay.addWidget(row("Attente avant de relancer le suivi", dspin("arrival_delay", 0.5, 20), "icon_zaap.png"))
+        self.body_lay.addWidget(row("Entre deux persos (/travel sur tous)", dspin("between_delay", 0.1, 3), "icon_zaap.png"))
         fk = KeyCaptureEdit(conv["follow_key"])
         fk.setFixedWidth(int(90 * s))
         fk.editingFinished.connect(lambda: (conv.__setitem__("follow_key", fk.text().strip().lower() or "ctrl+w"), self.prefs.save()))
@@ -782,7 +781,7 @@ class PnjOverlay(QWidget):
     # ── copie ──────────────────────────────────────────────────────────────────
     def copy_result(self, r: Result):
         r = self._resolve(r) if r.key.startswith("pnj:") else r
-        cmd = command(r, self.prefs["mode"], self.prefs["anti_lag"])
+        cmd = command(r, self.prefs["mode"])
         QApplication.clipboard().setText(cmd)
         self._toast(f"Copié : {cmd}")
         if self._is_compact() and self._pack_view is not None:

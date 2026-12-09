@@ -1,7 +1,7 @@
 """Macro convoi du pack PNJ : complète la macro /zaap de l'Organizer (zaap_macro.send_zaap_command).
 
-Un clic sur un PNJ lance l'enchaînement : /zaap sur chaque suiveur (un par un), /zaap sur le chef, attente d'arrivée,
-touche de suivi automatique sur le chef, puis /travel vers le PNJ. Même technique que la macro /zaap existante
+Un clic sur un PNJ lance /travel sur le chef seul : le jeu prend le zaap le plus proche et le groupe le suit. Options :
+relancer le suivi automatique après l'arrivée, ou envoyer /travel à tous. Même technique que la macro /zaap
 (focus de la fenêtre, clic dans le chat calibré « chat_multi », Ctrl+V, Entrée) ; les délais sont réglables.
 Échap = arrêt d'urgence. Windows uniquement (pywin32) : les imports sont faits à l'appel.
 """
@@ -28,7 +28,9 @@ def run_convoi(config, logic, r: Result, timings: dict, on_status=None, on_done=
             on_status("⚠ Chef introuvable : fais un scan des fenêtres et choisis le chef.")
         return False
     chat_positions = config.get("macro_positions", {}).get("chat_positions", {})
-    missing = [n for n in [leader] + followers if n not in chat_positions]
+    # seul le chef colle des commandes (les suiveurs seulement avec l'option « /travel pour tous »)
+    needed = [leader] + (followers if (timings or {}).get("travel_all") else [])
+    missing = [n for n in needed if n not in chat_positions]
     if missing:
         if on_status:
             on_status("⚠ Chat non calibré : " + ", ".join(missing) + " (Calibration → Chat 3.7)")

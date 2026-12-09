@@ -12,9 +12,8 @@ from typing import Optional
 
 LANGS = ["fr", "en", "es", "de", "pt"]
 
-COPY_MODES = ["route", "travel", "zaap", "pos", "name"]
+COPY_MODES = ["travel", "zaap", "pos", "name"]
 MODE_LABEL = {
-    "route": "trajet",
     "travel": "/travel",
     "zaap": "/zaap",
     "pos": "position",
@@ -106,17 +105,12 @@ def zaap_for(x: int, y: int, sa: int, zaaps: list) -> Optional[Zaap]:
     return nearest_zaap(x, y, zaaps)
 
 
-def command(r: Result, mode: str, anti_lag: bool = True) -> str:
+def command(r: Result, mode: str) -> str:
     travel = f"/travel {r.x},{r.y}"
-    zaap = f"/zaap {r.zaap.x},{r.zaap.y}" if r.zaap else ""
-    if mode == "route":
-        if not r.zaap:
-            return f"/zaap {r.x},{r.y}"
-        return ";".join([zaap, zaap, travel] if anti_lag else [zaap, travel])
     if mode == "travel":
-        return travel
+        return travel          # le jeu prend lui-même le zaap le plus proche : plus de /zaap à envoyer avant
     if mode == "zaap":
-        return zaap or f"/zaap {r.x},{r.y}"
+        return f"/zaap {r.zaap.x},{r.zaap.y}" if r.zaap else f"/zaap {r.x},{r.y}"
     if mode == "pos":
         return f"[{r.x},{r.y}]"
     if mode == "name":
@@ -219,53 +213,45 @@ def apply_correction(r: Result, corr: Optional[dict], zaaps: list) -> Result:
 
 
 # ── Convoi : plan d'étapes pour plusieurs personnages ──────────────────────────
-def convoi_steps(r: Result, names: list, leader: str, anti_lag: bool = True) -> list:
-    """Étapes dans l'ordre de passage : suiveurs d'abord, chef en dernier.
+def convoi_steps(r: Result, names: list, leader: str) -> list:
+    """Étapes à la main : /travel copié pour le chef seul (le jeu prend le zaap, le groupe se téléporte avec lui et le
+    suit). Sans chef connu parmi les persos, une copie par perso.
 
     Chaque étape est {"kind": "copy"|"reminder", "who": nom|None, "text": commande|rappel, "label": …}.
     Une étape « copy » = on copie la commande et on met la fenêtre du perso au premier plan ; le joueur colle et
     valide lui-même. Rien n'est envoyé au jeu par ce module.
     """
-    followers = [n for n in names if n != leader]
-    order = followers + ([leader] if leader in names else [])
-    zaap_cmd = f"/zaap {r.zaap.x},{r.zaap.y}" if r.zaap else f"/zaap {r.x},{r.y}"
-    steps = [{"kind": "copy", "who": n, "text": zaap_cmd, "label": "zaap"} for n in order]
-    if r.zaap:  # si la destination est elle-même un zaap, il n'y a pas de /travel
+    travel = f"/travel {r.x},{r.y}"
+    who = [leader] if leader in names else list(names)
+    steps = [{"kind": "copy", "who": n, "text": travel, "label": "travel"} for n in who]
+    if steps:
         steps.append({"kind": "reminder", "who": None, "label": "suivi",
-                      "text": "Réactive le suivi automatique (raccourci du jeu), puis passe à l'étape suivante."})
-        travel = f"/travel {r.x},{r.y}"
-        steps += [{"kind": "copy", "who": n, "text": travel, "label": "travel"} for n in order]
+                      "text": "Si le groupe ne suit pas, réactive le suivi automatique (raccourci du jeu)."})
     return steps
 
 
 # ── Convoi automatique : plan d'exécution (le même enchaînement que la macro /zaap de l'Organizer) ──────────────
-CONVOI_TIMINGS = {"arrival_delay": 2.0, "follow_delay": 0.5, "between_delay": 0.35, "follow_key": "ctrl+w", "travel_all": False}
+CONVOI_TIMINGS = {"arrival_delay": 4.0, "between_delay": 0.35, "follow_key": "ctrl+w", "refollow": False, "travel_all": False}
 
 
 def convoi_macro_steps(r: Result, followers: list, leader: str, timings: Optional[dict] = None) -> list:
-    """Plan de la macro convoi : /zaap sur le chef d'abord (il part tout de suite), puis sur chaque suiveur (un par
-    un) ; une fois le tour fait, courte attente d'arrivée, touche de suivi automatique sur le chef, attente, puis
-    /travel (sur le chef ; sur tous si `travel_all`).
+    """Plan de la macro convoi : un seul /travel sur le chef. Le jeu prend lui-même le zaap le plus proche, le groupe
+    se téléporte avec le chef et le suivi automatique est conservé.
 
-    Syntaxes confirmées en jeu : `/zaap x y` (SANS virgule) et `/travel x,y` (AVEC virgule).
+    `refollow` (désactivé par défaut, pour les fois où le suivi bug) : après `arrival_delay`, touche de suivi sur le
+    chef. `travel_all` : /travel aussi sur chaque suiveur.
+
+    Syntaxe confirmée en jeu : `/travel x,y` (AVEC virgule).
     Étapes : {"do": "paste", "who", "text"} | {"do": "key", "who", "key"} | {"do": "wait", "s", "label"}.
-    Si la destination est elle-même un zaap, il n'y a ni suivi ni /travel.
     """
     t = dict(CONVOI_TIMINGS, **(timings or {}))
-    zx, zy = (r.zaap.x, r.zaap.y) if r.zaap else (r.x, r.y)
-    zaap = f"/zaap {zx} {zy}"
-    steps = [{"do": "paste", "who": leader, "text": zaap}]
-    for n in followers:
-        steps.append({"do": "wait", "s": t["between_delay"], "label": "entre deux persos"})
-        steps.append({"do": "paste", "who": n, "text": zaap})
-    if not r.zaap:
-        return steps
-    steps.append({"do": "wait", "s": t["arrival_delay"], "label": "arrivée au zaap"})
-    steps.append({"do": "key", "who": leader, "key": t["follow_key"]})
-    steps.append({"do": "wait", "s": t["follow_delay"], "label": "suivi automatique"})
     travel = f"/travel {r.x},{r.y}"
-    for n in ([leader] + followers if t["travel_all"] else [leader]):
-        steps.append({"do": "paste", "who": n, "text": travel})
-        if t["travel_all"]:
+    steps = [{"do": "paste", "who": leader, "text": travel}]
+    if t["travel_all"]:
+        for n in followers:
             steps.append({"do": "wait", "s": t["between_delay"], "label": "entre deux persos"})
+            steps.append({"do": "paste", "who": n, "text": travel})
+    if t["refollow"]:
+        steps.append({"do": "wait", "s": t["arrival_delay"], "label": "arrivée du groupe"})
+        steps.append({"do": "key", "who": leader, "key": t["follow_key"]})
     return steps

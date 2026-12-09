@@ -28,7 +28,7 @@ from ui_kit import DtDialog, install_app_chrome, confirm as ui_confirm, info as 
 from updater import UpdateCheckThread, UpdateDownloadThread, can_self_update, apply_update_and_restart
 
 APP_NAME = "DofusTeam"
-VERSION  = "V3.17"
+VERSION  = "V3.18"
 
 CLASSES = ["Bellaphone","Cra","Ecaflip","Eliotrope","Eniripsa","Enutrof","Feca","Forgelance",
            "Huppermage","Iop","Osamodas","Ouginak","Pandawa","Roublard","Sacrieur",
@@ -1234,7 +1234,7 @@ class MiniToolbar(QWidget):
         lay.addWidget(sep())
 
         self.b_hsac=mkb("🏠","Havre-sac + Zaap",icon_file="havre-sac.png")
-        self.b_zaap=mkb("⚡","Zaap favoris ⭐ (3.7)\nColle /zaap x y dans le chat de chaque perso calibré — plus besoin d'ouvrir le havre-sac",icon_file="icon_zaap.png")
+        self.b_zaap=mkb("⚡","Zaap favoris ⭐ (3.7)\nColle /zaap x y dans le chat du chef : tout le groupe se téléporte avec lui",icon_file="icon_zaap.png")
         self.b_recall=mkb("🧪","Potion de rappel\nSwitch de fenêtre + renvoie le raccourci de rappel sur tous les persos (déjà bind côté jeu)",icon_file="potion-rappel.png")
         self.b_bonta=mkb("🔵","Potion de Bonta\nSwitch de fenêtre + renvoie le raccourci Bonta sur tous les persos (déjà bind côté jeu)",icon_file="potion-bonta.png")
         self.b_brakmar=mkb("🔴","Potion de Brakmar\nSwitch de fenêtre + renvoie le raccourci Brakmar sur tous les persos (déjà bind côté jeu)",icon_file="potion-brakmar.png")
@@ -1523,21 +1523,21 @@ class MiniToolbar(QWidget):
         self._zaap_popup.popup_at(self.b_zaap,self._vertical)
 
     def _zaap_chat_warning(self):
-        """Première ouverture de la liste zaap : prévient si 0 ou 1 personnage a le chat calibré (la commande /zaap n'est
-        collée que dans les fenêtres calibrées). Une seule fois ; True si l'utilisateur doit d'abord calibrer."""
-        if self.config.get("zaap_popup_warned",False): return False
-        pos=self.config.get("macro_positions",{}).get("chat_positions",{}) or {}
-        names=[a["name"] for a in (self.logic.get_cycle_list() if self.logic else [])]
-        ok=sum(1 for n in (names or pos) if pos.get(n))
-        if ok>=2: self.config.set("zaap_popup_warned",True); self.config.save(); return False
-        self.config.set("zaap_popup_warned",True); self.config.save()
-        go=ui_confirm(self,"Chat non calibré",
-            ("Aucun personnage n'a son chat calibré." if ok==0 else "Un seul personnage a son chat calibré.")+
-            "\n\nLe zaap envoie la commande /zaap x y dans le chat de chaque personnage calibré : les autres seront ignorés.\n"
-            "Calibre le chat de chaque perso pour en profiter pleinement.",ok="Calibrer maintenant",cancel="Plus tard")
-        if go and self.on_navigate:
+        """Avant d'ouvrir la liste zaap : /zaap n'est envoyé qu'au chef de groupe, il faut donc un chef désigné et son
+        chat calibré. True si l'envoi est impossible (la liste ne s'ouvre pas)."""
+        if not self.logic or not self.logic.get_cycle_list(): return False   # aucune fenêtre détectée : la liste reste consultable
+        from zaap_macro import zaap_leader
+        leader=zaap_leader(self.config,self.logic)
+        if not leader:
+            if ui_confirm(self,"Aucun chef désigné","Le zaap est envoyé au chef de groupe uniquement (le groupe se téléporte avec lui).\n"
+                    "Désigne le chef dans « Mes équipes ».",ok="Choisir le chef",cancel="Plus tard") and self.on_navigate:
+                self.on_show(); self.on_navigate("mes_equipes")
+            return True
+        if (self.config.get("macro_positions",{}).get("chat_positions",{}) or {}).get(leader["name"]): return False
+        if ui_confirm(self,"Chat du chef non calibré",f"Le zaap est envoyé au chef de groupe ({leader['name']}) uniquement : "
+                "son chat doit être calibré.",ok="Calibrer maintenant",cancel="Plus tard") and self.on_navigate:
             self.on_show(); self.on_navigate("calibration")
-        return go
+        return True
 
     def _quick_hsac(self):
         if not PYAUTOGUI_OK or not self.logic: return
@@ -1550,6 +1550,7 @@ class MiniToolbar(QWidget):
         calibrée "Chat (3.7)"), plutôt que l'ancien run_zaap_to_destination
         (havre-sac + clic zaap + recherche), resté dans zaap_favorites.py en
         fallback mais plus déclenché depuis ce menu."""
+        if self._zaap_chat_warning(): return
         from zaap_data import ZAAPS, get_favorites
         from zaap_macro import send_zaap_command
         coords_by_name = {z["name"]: z["coords"] for z in ZAAPS}
@@ -1663,17 +1664,19 @@ class MiniToolbar(QWidget):
                 "QPushButton:hover{background:rgba(255,138,30,0.10);border-color:rgba(255,138,30,0.65);}")
 
     def _update_calib_badges(self):
-        """Pastille « ! » orange en haut à droite d'un avatar tant que le chat du perso n'est pas calibré (nécessaire à /zaap) ; elle disparaît une fois calibré."""
+        """Pastille « ! » orange sur l'avatar du CHEF tant que son chat n'est pas calibré (/zaap ne passe que par lui) ;
+        elle disparaît une fois calibré."""
         pos = self.config.get("macro_positions", {}).get("chat_positions", {}) or {}
         for bd in getattr(self, "_char_badges", []):
-            name = bd.property("name"); ok = bool(pos.get(name)); ds = bd.property("ds") or 10
+            name = bd.property("name"); ds = bd.property("ds") or 10
+            ok = bool(pos.get(name)) or name != self.config.get("leader_name","")
             key = (ok, ds)
             if bd.property("_k") == key: continue
             bd.setProperty("_k", key)
             col = "#ff8a1e"
             bd.setText("!")
             bd.setStyleSheet(f"background:{col};color:#0b0f14;border:{2 if ds >= 8 else 1}px solid #0f141b;border-radius:{ds // 2}px;font-size:{max(5, round(ds * 0.62))}px;font-weight:900;")
-            bd.setToolTip("Chat non calibré — /zaap ignorera ce perso (page Calibration)")
+            bd.setToolTip("Chat du chef non calibré — nécessaire pour /zaap (page Calibration)")
             bd.setVisible(ds >= 7 and not ok)   # calibré : la pastille disparaît
 
     def _update_focus_highlight(self):

@@ -36,7 +36,7 @@ class ConvoiPanel(QWidget):
     def _plan(self):
         names = list(self._accounts())
         leader = self.config.get("leader_name", "") or ""
-        self.steps = convoi_steps(self.target, names, leader, self.prefs["convoi"].get("anti_lag", True)) if self.target else []
+        self.steps = convoi_steps(self.target, names, leader) if self.target else []
         self.i = 0
 
     def _lbl(self, text, color, size, bold=False):

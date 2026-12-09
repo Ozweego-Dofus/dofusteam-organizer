@@ -25,10 +25,8 @@ class MoteurPnj(unittest.TestCase):
     def test_zaap_le_plus_proche(self):
         self.assertEqual(nearest_zaap(3, -17, D.zaaps), Zaap(5, -18, 95))
 
-    def test_trajet_anti_lag_puis_travel(self):
+    def test_modes_de_copie(self):
         r = search("3,-17", D, 0)[0]
-        self.assertEqual(command(r, "route", True), "/zaap 5,-18;/zaap 5,-18;/travel 3,-17")
-        self.assertEqual(command(r, "route", False), "/zaap 5,-18;/travel 3,-17")
         self.assertEqual(command(r, "pos"), "[3,-17]")
         self.assertEqual(command(r, "travel"), "/travel 3,-17")
         self.assertEqual(command(r, "zaap"), "/zaap 5,-18")
@@ -41,7 +39,7 @@ class MoteurPnj(unittest.TestCase):
     def test_un_zaap_na_pas_de_zaap_conseille(self):
         z = search("5,-18", D, 0)[0]
         self.assertEqual(z.kind, "zaap")
-        self.assertEqual(command(z, "route"), "/zaap 5,-18")
+        self.assertEqual(command(z, "travel"), "/travel 5,-18")
 
     def test_position_et_quete_gardees_et_populaires_localises(self):
         k = search("kartier tremai", D, 0)[0]
@@ -67,36 +65,27 @@ class MoteurPnj(unittest.TestCase):
         c2 = apply_correction(r, {"zaap": [5, -18]}, D.zaaps)
         self.assertEqual((c2.zaap.x, c2.zaap.y), (5, -18))
 
-    def test_convoi_suiveurs_d_abord_chef_en_dernier(self):
+    def test_convoi_manuel_travel_chef_seul(self):
         r = search("3,-17", D, 0)[0]
         steps = convoi_steps(r, ["Chef", "A", "B"], "Chef")
-        self.assertEqual([s["who"] for s in steps if s["label"] == "zaap"], ["A", "B", "Chef"])
-        self.assertEqual([s["label"] for s in steps], ["zaap"] * 3 + ["suivi"] + ["travel"] * 3)
-        self.assertEqual(steps[0]["text"], "/zaap 5,-18")
-        self.assertEqual(steps[-1]["text"], "/travel 3,-17")
-        self.assertEqual(steps[-1]["who"], "Chef")
+        self.assertEqual([(s["who"], s["text"]) for s in steps if s["kind"] == "copy"], [("Chef", "/travel 3,-17")])
+        self.assertEqual(steps[-1]["label"], "suivi")
 
-    def test_convoi_destination_zaap_sans_travel(self):
-        z = search("5,-18", D, 0)[0]
-        steps = convoi_steps(z, ["A", "Chef"], "Chef")
-        self.assertEqual([s["text"] for s in steps], ["/zaap 5,-18"] * 2)
-
-    def test_macro_convoi_ordre_et_syntaxes(self):
+    def test_convoi_manuel_sans_chef_connu(self):
         r = search("3,-17", D, 0)[0]
-        st = convoi_macro_steps(r, ["A", "B"], "Chef", {"arrival_delay": 5})
+        self.assertEqual([s["who"] for s in convoi_steps(r, ["A", "B"], "") if s["kind"] == "copy"], ["A", "B"])
+        self.assertEqual(convoi_steps(r, [], ""), [])
+
+    def test_macro_convoi_un_seul_travel_par_defaut(self):
+        r = search("3,-17", D, 0)[0]
+        self.assertEqual(convoi_macro_steps(r, ["A", "B"], "Chef"), [{"do": "paste", "who": "Chef", "text": "/travel 3,-17"}])
+
+    def test_macro_convoi_options(self):
+        r = search("3,-17", D, 0)[0]
+        st = convoi_macro_steps(r, ["A"], "Chef", {"travel_all": True, "refollow": True, "arrival_delay": 5})
         seq = [(s["do"], s.get("who"), s.get("text") or s.get("key")) for s in st if s["do"] != "wait"]
-        self.assertEqual(seq, [("paste", "Chef", "/zaap 5 -18"), ("paste", "A", "/zaap 5 -18"), ("paste", "B", "/zaap 5 -18"),
-                               ("key", "Chef", "ctrl+w"), ("paste", "Chef", "/travel 3,-17")])
-        self.assertEqual([s["s"] for s in st if s.get("label") == "arrivée au zaap"], [5])
-
-    def test_macro_convoi_travel_pour_tous_et_destination_zaap(self):
-        r = search("3,-17", D, 0)[0]
-        st = convoi_macro_steps(r, ["A"], "Chef", {"travel_all": True})
-        self.assertEqual([s["who"] for s in st if s["do"] == "paste" and s["text"].startswith("/travel")], ["Chef", "A"])
-        z = search("5,-18", D, 0)[0]
-        st = convoi_macro_steps(z, ["A"], "Chef")
-        self.assertTrue(all(s["do"] != "key" and not s.get("text", "").startswith("/travel") for s in st))
-
+        self.assertEqual(seq, [("paste", "Chef", "/travel 3,-17"), ("paste", "A", "/travel 3,-17"), ("key", "Chef", "ctrl+w")])
+        self.assertEqual([s["s"] for s in st if s.get("label") == "arrivée du groupe"], [5])
 
 if __name__ == "__main__":
     unittest.main()

@@ -493,90 +493,84 @@ def quick_havresac_zaap(config, logic, on_status=None):
 
 # ── Zaap par commande chat (Dofus 3.7) ────────────────────────────────────────
 
+def zaap_leader(config, logic):
+    """Compte qui doit recevoir /zaap : le chef de groupe (tout le groupe se téléporte avec lui). Avec un seul compte
+    détecté, c'est lui. None si aucun chef n'est désigné parmi les comptes détectés : on ne devine pas, téléporter un
+    autre personnage que le chef le ferait partir seul."""
+    cycle = logic.get_cycle_list()
+    accounts = cycle + [a for a in getattr(logic, "all_accounts", []) if a not in cycle]
+    name = config.get("leader_name", "")
+    for acc in accounts:
+        if name and acc["name"] == name and acc.get("hwnd"):
+            return acc
+    return cycle[0] if len(cycle) == 1 else None
+
+
 def send_zaap_command(config, logic, x, y, on_status=None, on_done=None):
-    """Macro 3.7 — remplace le trio havre-sac/clic-zaap/recherche-destination
-    par une seule commande chat "/zaap x y" (sans virgule — syntaxe confirmée
-    en jeu) collée dans CHAQUE fenêtre.
-    Nécessite la calibration 'chat_multi' (position du chat par personnage,
-    cf. calibrator.py) — les persos non calibrés sont ignorés avec un
-    avertissement plutôt que de planter la macro. L'ancien flow 3 phases
-    (ZaapExecutor / quick_havresac_zaap / run_zaap_to_destination) reste
-    intact et utilisable en secours si cette commande ne marche pas en jeu."""
+    """Colle "/zaap x y" (sans virgule — syntaxe confirmée en jeu) dans le chat du CHEF DE GROUPE uniquement : depuis la
+    mise à jour de Dofus, tous les membres du groupe se téléportent avec lui. Puis Ctrl+W sur le chef (suivi
+    automatique). Nécessite la calibration 'chat_multi' du chef (cf. calibrator.py). L'ancien flow 3 phases
+    (ZaapExecutor / quick_havresac_zaap / run_zaap_to_destination) reste intact et utilisable en secours."""
+    def fail(msg):
+        if on_status: on_status(msg)
+        if on_done: on_done()
+
     try:
         import pyperclip
     except ImportError:
-        if on_status: on_status("❌ pyperclip manquant")
-        if on_done: on_done()
-        return
+        fail("❌ pyperclip manquant"); return
+
+    leader = zaap_leader(config, logic)
+    if not leader:
+        fail("⚠ Aucun chef de groupe désigné parmi les fenêtres détectées (Mes équipes → Définir le chef)"); return
+    name, hwnd = leader["name"], leader["hwnd"]
+    pos = config.get("macro_positions", {}).get("chat_positions", {}).get(name)
+    if not pos:
+        fail(f"⚠ Chat du chef ({name}) non calibré (page Calibration)"); return
 
     def _run():
-        accounts = logic.get_cycle_list()
-        if not accounts:
-            if on_status: on_status("⚠ Aucun compte actif")
-            if on_done: on_done()
-            return
-
-        chat_positions = config.get("macro_positions", {}).get("chat_positions", {})
-        paste_delay = float(config.get("zaap_paste_delay", 0.35))
         cmd = f"/zaap {x} {y}"
-
         abort_flag = [False]
         stop_watching = threading.Event()
         start_kill_switch(abort_flag, stop_watching, on_status=on_status)
 
+        def focus():
+            logic.focus_window(hwnd)
+            for _ in range(15):
+                try:
+                    if win32gui.GetForegroundWindow() == hwnd: break
+                except Exception: pass
+                time.sleep(0.1)
+
         pyperclip.copy(cmd)
         freeze_mouse()
-        missing = []
+        error = None
         try:
-            for i, acc in enumerate(accounts):
-                if abort_flag[0]:
-                    break
-                name = acc["name"]; hwnd = acc["hwnd"]
-                pos = chat_positions.get(name)
-                if not pos:
-                    missing.append(name)
-                    continue
-                if on_status: on_status(f"{cmd} — [{i+1}/{len(accounts)}] {name}")
-                logic.focus_window(hwnd)
-                for _ in range(15):
-                    try:
-                        if win32gui.GetForegroundWindow() == hwnd: break
-                    except: pass
-                    time.sleep(0.1)
-                time.sleep(_jitter(0.08))
-                try:
-                    ax, ay = rel_to_abs(hwnd, pos[0], pos[1])
-                    pyautogui.click(ax, ay)
-                    time.sleep(_jitter(0.12))
-                    pyautogui.hotkey("ctrl", "v")
-                    time.sleep(_jitter(0.15))
-                    pyautogui.press("enter")
-                except Exception as e:
-                    if on_status: on_status(f"⚠ {name}: {e}")
-                time.sleep(_jitter(paste_delay))
+            if on_status: on_status(f"{cmd} — {name} (chef)")
+            focus()
+            time.sleep(_jitter(0.08))
+            ax, ay = rel_to_abs(hwnd, pos[0], pos[1])
+            pyautogui.click(ax, ay)
+            time.sleep(_jitter(0.12))
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(_jitter(0.15))
+            pyautogui.press("enter")
+            time.sleep(_jitter(1.5))     # laisse le temps au groupe d'arriver avant d'activer le suivi
+            if not abort_flag[0]:
+                focus()
+                _send_ctrl_combo_sendinput("w")
+        except Exception as e:
+            error = str(e)
         finally:
             stop_watching.set()
-            leader_hwnd = getattr(logic, "leader_hwnd", None)
-            if leader_hwnd:
-                logic.focus_window(leader_hwnd)
-                for _ in range(15):
-                    try:
-                        if win32gui.GetForegroundWindow() == leader_hwnd: break
-                    except Exception: pass
-                    time.sleep(0.1)
-                time.sleep(_jitter(0.35))
-                try: _send_ctrl_combo_sendinput("w")
-                except Exception: pass
             unfreeze_mouse()
 
         if abort_flag[0]:
             if on_status: on_status("⛔ Arrêt d'urgence (Échap).")
-        else:
-            sent = len(accounts) - len(missing)
-            msg = f"✅ {cmd} envoyé à {sent} perso(s) !"
-            if missing:
-                msg += f" ⚠ non calibré(s) : {', '.join(missing)}"
-            if on_status: on_status(msg)
+        elif error:
+            if on_status: on_status(f"⚠ {name}: {error}")
+        elif on_status:
+            on_status(f"✅ {cmd} envoyé au chef ({name}) — le groupe suit")
         if on_done: on_done()
 
     threading.Thread(target=_run, daemon=True).start()

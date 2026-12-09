@@ -97,7 +97,7 @@ class CalibrationPage(QWidget):
 
         lay.addWidget(_make_header(
             "Calibration",
-            "Enregistre la position de la barre de chat — une fois sur le chef, et une fois par personnage pour /zaap.",
+            "Enregistre la position de la barre de chat — pour l'invitation de groupe, et par personnage pour les commandes (/zaap : celui du chef suffit).",
         ))
 
         body = QWidget()
@@ -147,7 +147,7 @@ class CalibrationPage(QWidget):
 
         lay.addSpacing(10)
         lay.addWidget(section_label("Chat (par personnage)"))
-        desc3 = QLabel("À calibrer sur CHAQUE personnage — nécessaire pour /zaap, collé dans toutes les fenêtres.")
+        desc3 = QLabel("Pour /zaap, seul le chef est nécessaire. Calibre les autres si tu changes de chef ou pour le /travel de tous.")
         desc3.setWordWrap(True)
         desc3.setStyleSheet(f"color:{MUT}; font-size:11px; background:transparent;")
         lay.addWidget(desc3)

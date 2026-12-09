@@ -26,10 +26,10 @@ class PacksView(QWidget):
     pack_opened = pyqtSignal(object)     # id du pack ouvert (ou None) : l'overlay le retient d'une reconstruction à l'autre
 
     def __init__(self, prefs, th: Theme, thumbs: Thumbs, data: PnjData, packs: list, lang: int, scale: float,
-                 mode: str, anti_lag: bool, open_id=None, compact=False, parent=None):
+                 mode: str, open_id=None, compact=False, parent=None):
         super().__init__(parent)
         self.prefs, self.th, self.thumbs, self.data = prefs, th, thumbs, data
-        self.packs, self.lang, self.s, self.mode, self.anti_lag = packs, lang, scale, mode, anti_lag
+        self.packs, self.lang, self.s, self.mode = packs, lang, scale, mode
         self.open_id = open_id
         self.compact = compact
         self._ordered: list = []
@@ -165,7 +165,7 @@ class PacksView(QWidget):
             chk.toggled.connect(lambda v, pid=p["id"], n=nid: self.prefs.set_done(pid, n, v))
             self._ordered.append(r)
             if True:
-                card = PnjCard(r, self.th, self.s, self.thumbs, command(r, self.mode, self.anti_lag), self._mode_label(),
+                card = PnjCard(r, self.th, self.s, self.thumbs, command(r, self.mode), self._mode_label(),
                                corrected=bool(self.prefs.correction(r.key)), left_widget=chk)
                 card.star.hide()
             card.copy_requested.connect(self.copy_requested)
@@ -195,7 +195,7 @@ class PacksView(QWidget):
                 continue
             r = apply_correction(r, self.prefs.correction(r.key), self.data.zaaps)
             self._ordered.append(r)
-            cmd = command(r, self.mode, self.anti_lag)
+            cmd = command(r, self.mode)
             tip = f"{r.name} — {r.area}\n{cmd}" + (f"\nVu {cnt} fois" if cnt else "")
             t = CompactTile(r, self.th, self.s, self.thumbs, cmd, tip, corrected=bool(self.prefs.correction(r.key)))
             t.copy_requested.connect(self.copy_requested)

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import copy
 
-from pnj_engine import CONVOI_TIMINGS
+from pnj_engine import CONVOI_TIMINGS, COPY_MODES
 
 DEFAULTS = {
     "lang": 0,                 # indice dans LANGS (fr, en, es, de, pt)
@@ -15,8 +15,7 @@ DEFAULTS = {
     "geometry": None,          # [x, y, w, h] (fenêtre complète)
     "geometry_compact": None,  # [x, y, w, h] (mode pack discret)
     "compact": True,           # un pack ouvert devient une petite liste de PNJ, sans recherche ni favoris
-    "mode": "route",           # mode de copie courant
-    "anti_lag": True,
+    "mode": "travel",          # mode de copie courant
     "favs": [None] * 6,        # 6 emplacements : dict {"kind","key","npc_id"|None,"x","y","name",...} ou None
     "custom_pos": [],          # [{"id", "name", "x", "y", "icon"}]
     "corrections": {},         # {result_key: {"x","y","zaap":[zx,zy]}}
@@ -34,6 +33,8 @@ class PnjPrefs:
         self.d = copy.deepcopy(DEFAULTS)
         self.d.update({k: v for k, v in raw.items() if k in DEFAULTS})
         self.d["convoi"] = {**DEFAULTS["convoi"], **(raw.get("convoi") or {})}
+        if self.d["mode"] not in COPY_MODES:      # ancien mode « trajet » (/zaap;/travel) : /travel suffit désormais
+            self.d["mode"] = "travel"
         if len(self.d["favs"]) != 6:
             self.d["favs"] = (list(self.d["favs"]) + [None] * 6)[:6]
 
