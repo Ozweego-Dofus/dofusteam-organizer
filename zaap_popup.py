@@ -1,18 +1,24 @@
 """Fenêtre rapide « Zaap » de la barre flottante : tous les zaaps, barre de recherche, favoris en tête.
 
-Clic (ou Entrée) sur un zaap -> `on_pick(nom, x, y)` (la barre envoie alors /zaap x y). Les favoris (étoile) sont
-toujours affichés en premier, dans l'ordre où ils ont été ajoutés ; la recherche filtre l'ensemble de la liste
-(insensible aux accents et à la casse, sur le nom, la région ou les coordonnées).
+Clic (ou Entrée) sur un zaap -> `on_pick(nom, x, y)` (la barre envoie alors /zaap x y). L'étoile à droite d'une ligne
+ajoute ou retire un favori. Les favoris sont toujours affichés en premier, dans l'ordre où ils ont été ajoutés ; la
+recherche filtre l'ensemble de la liste (insensible aux accents et à la casse, sur le nom, la région ou les coordonnées).
 """
 import unicodedata
 
-from PyQt6.QtCore import Qt, QPoint
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, QTimer, QElapsedTimer, QPropertyAnimation, QParallelAnimationGroup
+from PyQt6.QtGui import QGuiApplication, QPainter, QColor, QFont, QPainterPath
 from PyQt6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-                             QLabel)
+                             QLabel, QStyledItemDelegate)
 
-from theme import ACC, GOLD, MUT, TEXT
-from zaap_data import ZAAPS, get_favorites
+from anim import ease_out, ease_pop
+from theme import ACC, MUT, TEXT, paint_panel, load_art, smooth_scale, device_ratio
+from zaap_data import ZAAPS, get_favorites, toggle_favorite
+
+ZAAP_ICON = "icon_zaap_map.png"
+_DATA = Qt.ItemDataRole.UserRole          # (nom, x, y) d'un zaap ; None pour un titre de section
+_ZAAP = Qt.ItemDataRole.UserRole + 1      # dict du zaap
+_FAV = Qt.ItemDataRole.UserRole + 2
 
 
 def _norm(s):
@@ -34,41 +40,121 @@ def ordered_zaaps(favs, query=""):
     return [(z, z["name"] in fav_rank) for z in zs]
 
 
+def _clamp01(v): return max(0.0, min(1.0, v))
+
+
+class _Rows(QStyledItemDelegate):
+    """Dessine une ligne : icône du zaap, nom, région, étoile. Applique les animations (arrivée en cascade, survol,
+    rebond de l'étoile) dont l'état est tenu par la fenêtre."""
+    def __init__(self, popup):
+        super().__init__(popup); self.popup = popup; self._icons = {}
+
+    def sizeHint(self, opt, index):
+        return QSize(0, 46 if index.data(_DATA) else 26)
+
+    def _icon(self, name):
+        if name not in self._icons:
+            src, d = load_art(name), device_ratio()
+            pix = smooth_scale(src, round(30 * d)) if src is not None else None
+            if pix is not None: pix.setDevicePixelRatio(d)
+            self._icons[name] = pix
+        return self._icons[name]
+
+    def paint(self, p, opt, index):
+        p.save(); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        r = QRectF(opt.rect)
+        row = index.row()
+        intro = self.popup.intro(row)
+        p.setOpacity(intro); p.translate(0, (1 - intro) * 10)
+        font = QFont(opt.font)
+        data = index.data(_DATA)
+        if not data:                                                    # titre de section
+            font.setPixelSize(10); font.setBold(True); font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
+            p.setFont(font); p.setPen(QColor(MUT))
+            p.drawText(r.adjusted(10, 4, -10, 0), Qt.AlignmentFlag.AlignVCenter, index.data(Qt.ItemDataRole.DisplayRole))
+            p.restore(); return
+        z, fav, lit = index.data(_ZAAP), index.data(_FAV), self.popup.glow(data[0])
+        card = r.adjusted(2, 2, -4, -2)
+        if lit > 0.001:
+            path = QPainterPath(); path.addRoundedRect(card, 9, 9)
+            p.fillPath(path, QColor(255, 138, 30, round(34 * lit)))
+            p.fillRect(QRectF(card.left(), card.center().y() - 10 * lit, 2.5, 20 * lit), QColor(ACC))
+        pix = self._icon(z.get("icon", ZAAP_ICON))
+        if pix is not None:
+            w, h = pix.width() / pix.devicePixelRatio(), pix.height() / pix.devicePixelRatio()
+            k = 1 + 0.10 * lit                                          # l'icône grossit légèrement au survol
+            p.drawPixmap(QRectF(card.left() + 25 - w * k / 2, card.center().y() - h * k / 2, w * k, h * k),
+                         pix, QRectF(pix.rect()))
+        tx = card.left() + 50 + 2 * lit
+        tw = card.right() - 36 - tx
+        font.setPixelSize(13); font.setBold(True); p.setFont(font); p.setPen(QColor(TEXT))
+        fm = p.fontMetrics()
+        p.drawText(QRectF(tx, card.top() + 4, tw, 18), Qt.AlignmentFlag.AlignVCenter,
+                   fm.elidedText(z["name"], Qt.TextElideMode.ElideRight, int(tw)))
+        font.setPixelSize(11); font.setBold(False); p.setFont(font); p.setPen(QColor(MUT))
+        p.drawText(QRectF(tx, card.top() + 21, tw, 16), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(z["region"], Qt.TextElideMode.ElideRight, int(tw)))
+        k = self.popup.star_scale(data[0])
+        font.setPixelSize(max(1, round(17 * k))); p.setFont(font)
+        p.setPen(QColor("#ffc233") if fav else QColor(255, 255, 255, round(45 + 90 * lit)))
+        p.drawText(QRectF(card.right() - 34, card.top(), 30, card.height()), Qt.AlignmentFlag.AlignCenter,
+                   "★" if fav else "☆")
+        p.restore()
+
+
 class ZaapQuickPopup(QFrame):
-    WIDTH, HEIGHT = 330, 420
+    WIDTH, HEIGHT = 320, 440
+    STAR_ZONE = 42      # largeur cliquable de l'étoile, au bord droit de la ligne
 
     def __init__(self, config, on_pick, on_manage, parent=None):
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
         self.config, self.on_pick, self.on_manage = config, on_pick, on_manage
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setStyleSheet(
-            "ZaapQuickPopup{background:#161b22;border:1px solid rgba(255,255,255,0.14);border-radius:12px;}"
             f"QLabel{{background:transparent;color:{MUT};font-size:11px;}}"
-            f"QLineEdit{{background:#0d1117;color:{TEXT};border:1px solid rgba(255,255,255,0.12);border-radius:8px;"
-            "padding:7px 10px;font-size:13px;}"
+            f"QLabel#title{{color:{TEXT};font-size:15px;font-weight:700;}}"
+            f"QLineEdit{{background:#0b0f14;color:{TEXT};border:1px solid rgba(255,255,255,0.12);border-radius:9px;"
+            "padding:8px 10px;font-size:13px;}"
             f"QLineEdit:focus{{border-color:{ACC};}}"
-            f"QListWidget{{background:transparent;border:none;outline:0;color:{TEXT};font-size:13px;}}"
-            "QListWidget::item{padding:7px 10px;border-radius:7px;}"
-            "QListWidget::item:hover,QListWidget::item:selected{background:rgba(255,138,30,0.12);color:#e8e9ed;}"
+            "QListWidget{background:transparent;border:none;outline:0;}"
             "QScrollBar:vertical{background:transparent;width:8px;margin:2px;}"
             "QScrollBar::handle:vertical{background:rgba(255,255,255,0.22);border-radius:3px;min-height:30px;}"
             "QScrollBar::handle:vertical:hover{background:rgba(255,138,30,0.6);}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;height:0;}"
             f"QPushButton{{background:transparent;color:{MUT};border:none;font-size:11px;padding:4px 8px;}}"
             f"QPushButton:hover{{color:{ACC};}}")
-        lay = QVBoxLayout(self); lay.setContentsMargins(10, 10, 10, 8); lay.setSpacing(8)
+        # état des animations
+        self._clock = QElapsedTimer(); self._clock.start()
+        self._glow, self._stars = {}, {}        # nom -> intensité du surlignage / début du rebond de l'étoile (ms)
+        self._cascade = True; self._intro_at = 0; self._last = 0
+        self._timer = QTimer(self); self._timer.setInterval(16); self._timer.timeout.connect(self._tick)
+
+        lay = QVBoxLayout(self); lay.setContentsMargins(10, 12, 10, 8); lay.setSpacing(8)
+        head = QHBoxLayout(); head.setContentsMargins(4, 0, 4, 0); head.setSpacing(8)
+        art = load_art(ZAAP_ICON)
+        if art is not None:
+            logo = QLabel(); d = device_ratio(); pix = smooth_scale(art, round(24 * d)); pix.setDevicePixelRatio(d)
+            logo.setPixmap(pix); head.addWidget(logo)
+        title = QLabel("Zaap"); title.setObjectName("title"); head.addWidget(title); head.addStretch()
+        self.count = QLabel(""); head.addWidget(self.count)
+        lay.addLayout(head)
 
         self.search = QLineEdit(); self.search.setPlaceholderText("Rechercher un zaap, une région…")
-        self.search.setClearButtonEnabled(True); self.search.textChanged.connect(self._fill)
+        self.search.setClearButtonEnabled(True); self.search.textChanged.connect(self._on_search)
         lay.addWidget(self.search)
 
         self.list = QListWidget(); self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setItemDelegate(_Rows(self)); self.list.setMouseTracking(True)
+        self.list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.list.itemEntered.connect(lambda it: it.data(_DATA) and self.list.setCurrentItem(it))
+        self.list.currentItemChanged.connect(lambda *_: self._wake())
         self.list.itemClicked.connect(self._pick)
+        self.list.viewport().installEventFilter(self)
         lay.addWidget(self.list, 1)
 
-        foot = QHBoxLayout(); foot.setContentsMargins(0, 0, 0, 0)
-        self.count = QLabel(""); foot.addWidget(self.count); foot.addStretch()
+        foot = QHBoxLayout(); foot.setContentsMargins(0, 0, 0, 0); foot.addStretch()
         manage = QPushButton("⭐  Gérer les favoris"); manage.setCursor(Qt.CursorShape.PointingHandCursor)
         manage.clicked.connect(lambda: (self.close(), self.on_manage()))
         foot.addWidget(manage)
@@ -76,49 +162,102 @@ class ZaapQuickPopup(QFrame):
         self.search.installEventFilter(self)
         self._fill()
 
+    def paintEvent(self, _):
+        paint_panel(self, 14)
+
+    # ── Animations ──────────────────────────────────────────────────
+    def intro(self, row):
+        """Avancement (0 → 1) de l'arrivée d'une ligne : en cascade à l'ouverture, d'un bloc pendant une recherche."""
+        delay = min(row, 9) * 28 if self._cascade else 0
+        t = _clamp01((self._clock.elapsed() - self._intro_at - delay) / (220 if self._cascade else 140))
+        return 1 - (1 - t) ** 3
+
+    def glow(self, name): return self._glow.get(name, 0.0)
+
+    def star_scale(self, name):
+        """Rebond de l'étoile après un clic."""
+        if name not in self._stars: return 1.0
+        t = (self._clock.elapsed() - self._stars[name]) / 320
+        if t >= 1: del self._stars[name]; return 1.0
+        return 1.0 + 0.55 * (1 - t) * (1 if t < 0.6 else -0.3)
+
+    def _wake(self):
+        if not self._timer.isActive():
+            self._last = self._clock.elapsed(); self._timer.start()
+
+    def _tick(self):
+        now = self._clock.elapsed(); step = (now - self._last) / 140; self._last = now
+        it = self.list.currentItem()
+        current = it.data(_DATA)[0] if it is not None and it.data(_DATA) else None
+        moving = False
+        for name in set(self._glow) | ({current} if current else set()):
+            v, goal = self._glow.get(name, 0.0), 1.0 if name == current else 0.0
+            v = min(goal, v + step) if goal > v else max(goal, v - step)
+            moving |= v != goal
+            if v <= 0: self._glow.pop(name, None)
+            else: self._glow[name] = v
+        self.list.viewport().update()
+        if not (moving or self._stars or now - self._intro_at < 520): self._timer.stop()
+
+    # ── Contenu ─────────────────────────────────────────────────────
     def eventFilter(self, obj, ev):
         # Flèches / Entrée dans la barre de recherche pilotent la liste sans quitter le champ.
         if obj is self.search and ev.type() == ev.Type.KeyPress:
             k = ev.key()
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-                n = self.list.count()
-                if n:
-                    r = self.list.currentRow()
-                    self.list.setCurrentRow(max(0, min(n - 1, (r + 1) if k == Qt.Key.Key_Down else (r - 1))))
+                step = 1 if k == Qt.Key.Key_Down else -1
+                r = self.list.currentRow() + step
+                while 0 <= r < self.list.count() and not self.list.item(r).data(_DATA): r += step
+                if 0 <= r < self.list.count(): self.list.setCurrentRow(r)
                 return True
             if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                it = self.list.currentItem() or (self.list.item(0) if self.list.count() else None)
-                if it: self._pick(it)
+                if self.list.currentItem(): self._pick(self.list.currentItem())
+                return True
+        # Clic sur l'étoile : bascule le favori sans lancer le zaap.
+        if obj is self.list.viewport() and ev.type() in (ev.Type.MouseButtonPress, ev.Type.MouseButtonRelease,
+                                                         ev.Type.MouseButtonDblClick):
+            pos = ev.position().toPoint()
+            it = self.list.itemAt(pos)
+            if it is not None and it.data(_DATA) and pos.x() >= self.list.viewport().width() - self.STAR_ZONE:
+                if ev.type() == ev.Type.MouseButtonRelease and ev.button() == Qt.MouseButton.LeftButton:
+                    self._toggle(it.data(_DATA)[0])
                 return True
         return super().eventFilter(obj, ev)
 
-    def _fill(self, *_):
-        favs = get_favorites(self.config)
-        rows = ordered_zaaps(favs, self.search.text())
+    def _toggle(self, name):
+        scroll = self.list.verticalScrollBar().value()
+        toggle_favorite(self.config, name)
+        self._stars[name] = self._clock.elapsed()
+        self._fill(animate=False)
+        self.list.verticalScrollBar().setValue(scroll)
+
+    def _on_search(self, _):
+        self._cascade = False; self._intro_at = self._clock.elapsed()
+        self._fill(animate=False)
+
+    def _add_header(self, text):
+        it = QListWidgetItem(text); it.setFlags(Qt.ItemFlag.NoItemFlags); self.list.addItem(it)
+
+    def _fill(self, animate=True):
+        rows = ordered_zaaps(get_favorites(self.config), self.search.text())
         self.list.clear()
-        sep_done = False
-        for i, (z, is_fav) in enumerate(rows):
-            if not is_fav and not sep_done and i > 0 and rows[0][1]:
-                sep = QListWidgetItem("— Tous les zaaps —"); sep.setFlags(Qt.ItemFlag.NoItemFlags)
-                sep.setForeground(Qt.GlobalColor.gray); self.list.addItem(sep)
-            if not is_fav: sep_done = True
+        previous = None
+        for z, is_fav in rows:
+            if is_fav != previous:
+                if is_fav: self._add_header("FAVORIS")
+                elif previous: self._add_header("TOUS LES ZAAPS")
+                previous = is_fav
             x, y = z["coords"]
-            it = QListWidgetItem(f"{'★  ' if is_fav else '     '}{z['name']}      [{x}, {y}]")
-            it.setData(Qt.ItemDataRole.UserRole, (z["name"], x, y))
-            it.setToolTip(z["region"])
-            if is_fav: it.setForeground(self._gold())
+            it = QListWidgetItem()
+            it.setData(_DATA, (z["name"], x, y)); it.setData(_ZAAP, z); it.setData(_FAV, is_fav)
             self.list.addItem(it)
         for r in range(self.list.count()):
-            if self.list.item(r).data(Qt.ItemDataRole.UserRole): self.list.setCurrentRow(r); break
+            if self.list.item(r).data(_DATA): self.list.setCurrentRow(r); break
         self.count.setText(f"{len(rows)} zaap{'s' if len(rows) > 1 else ''}" if rows else "Aucun résultat")
-
-    @staticmethod
-    def _gold():
-        from PyQt6.QtGui import QColor
-        return QColor(GOLD).lighter(125)
+        self._wake()
 
     def _pick(self, item):
-        data = item.data(Qt.ItemDataRole.UserRole)
+        data = item.data(_DATA)
         if not data: return
         self.close(); self.on_pick(*data)
 
@@ -128,12 +267,22 @@ class ZaapQuickPopup(QFrame):
         r = anchor_widget.rect()
         scr = QGuiApplication.screenAt(anchor_widget.mapToGlobal(r.center())) or QGuiApplication.primaryScreen()
         sg = scr.availableGeometry()
+        slide = QPoint(-14, 0) if vertical else QPoint(0, -14)        # arrive depuis la barre
         if vertical:
             p = anchor_widget.mapToGlobal(QPoint(r.right() + 8, r.top()))
         else:
             p = anchor_widget.mapToGlobal(QPoint(r.left(), r.bottom() + 8))
             if p.y() + self.HEIGHT > sg.bottom():
                 p = anchor_widget.mapToGlobal(QPoint(r.left(), r.top() - self.HEIGHT - 8))
+                slide = QPoint(0, 14)
         x = max(sg.left() + 4, min(p.x(), sg.right() - self.WIDTH - 4))
         y = max(sg.top() + 4, min(p.y(), sg.bottom() - self.HEIGHT - 4))
-        self.move(x, y); self.show(); self.search.setFocus(); self.activateWindow()
+        end = QPoint(x, y)
+        self._cascade = True; self._intro_at = self._clock.elapsed()
+        self.move(end + slide); self.setWindowOpacity(0.0); self.show()
+        group = QParallelAnimationGroup(self)
+        for prop, a, b, ms, curve in ((b"pos", end + slide, end, 260, ease_pop()), (b"windowOpacity", 0.0, 1.0, 150, ease_out())):
+            an = QPropertyAnimation(self, prop, group)
+            an.setStartValue(a); an.setEndValue(b); an.setDuration(ms); an.setEasingCurve(curve); group.addAnimation(an)
+        group.start(QParallelAnimationGroup.DeletionPolicy.DeleteWhenStopped)
+        self._wake(); self.search.setFocus(); self.activateWindow()

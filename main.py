@@ -23,12 +23,13 @@ from theme import (device_ratio, PANEL_GRAD, PANEL_BORDER, TopLine, load_art, sm
                     STYLE, SIDEBAR_STYLE, mono, section_label, card, accent_btn, ghost_btn, make_avatar,
                     ClickableAvatar, load_icon)
 from sidebar import Sidebar
+from anim import Glide, fade_in
 from key_capture import KeyCaptureEdit
 from ui_kit import DtDialog, install_app_chrome, confirm as ui_confirm, info as ui_info, warn as ui_warn, error as ui_error, ask_text as ui_ask_text, ask_choice as ui_ask_choice
 from updater import UpdateCheckThread, UpdateDownloadThread, can_self_update, apply_update_and_restart
 
 APP_NAME = "DofusTeam"
-VERSION  = "V3.18"
+VERSION  = "V3.19"
 
 CLASSES = ["Bellaphone","Cra","Ecaflip","Eliotrope","Eniripsa","Enutrof","Feca","Forgelance",
            "Huppermage","Iop","Osamodas","Ouginak","Pandawa","Roublard","Sacrieur",
@@ -1687,11 +1688,19 @@ class MiniToolbar(QWidget):
         accounts = self.logic.get_cycle_list() if self.logic else []
         hwnd_map = {a["hwnd"]: a["name"] for a in accounts if a.get("hwnd")}
         fg_name = hwnd_map.get(fg)
+        active = None
         for i, b in enumerate(self._char_btns):
-            if i < len(accounts):
-                is_active = (accounts[i]["name"] == fg_name)
-                qss = self._avatar_qss(is_active, self._av()[2], self._ring())
-                if b.styleSheet() != qss: b.setStyleSheet(qss)
+            if i < len(accounts) and accounts[i]["name"] == fg_name: active = i
+            qss = self._avatar_qss(False, self._av()[2], self._ring())
+            if b.styleSheet() != qss: b.setStyleSheet(qss)
+        self._glide_to(active, fg_name)
+
+    def _glide_to(self, index, name):
+        """Place l'anneau orange sur l'avatar actif (il glisse depuis le précédent)."""
+        if getattr(self, "_glide", None) is None: self._glide = Glide(self._char_container)
+        if index is None or index >= len(self._char_stacks):
+            self._glide.follow(None, None); return
+        self._glide.follow(name, self._char_stacks[index].geometry())
 
     def refresh_quick_actions(self):
         """Affiche/cache les boutons potion selon leur case à cocher dans la
@@ -2049,7 +2058,8 @@ class MainWindow(QMainWindow):
             return
         page=self.pages.get(page_key)
         if page is None: return
-        self.stack.setCurrentWidget(page)
+        if page is not self.stack.currentWidget():
+            fade_in(self, self.stack, lambda: self.stack.setCurrentWidget(page))
         self.sidebar.set_active(page_key)
 
     def _open_pnj(self):

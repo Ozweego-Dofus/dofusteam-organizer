@@ -83,7 +83,7 @@ class ZaapMenuPage(QWidget):
 
         lay.addWidget(_make_header(
             "Zaap",
-            "Consulte les 42 zaaps et marque tes favoris ⭐ — clic droit sur la barre "
+            f"Consulte les {len(ZAAPS)} zaaps et marque tes favoris ⭐ — clic droit sur la barre "
             "flottante pour la macro classique, ou ⚡ ici pour la commande 3.7 "
             "(/zaap x y envoyé au chef — son chat doit être calibré, le groupe le suit).",
         ))

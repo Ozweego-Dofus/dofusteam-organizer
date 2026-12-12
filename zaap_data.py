@@ -22,6 +22,7 @@ ZAAPS = [
     {"name": "La Cuirasse",                     "region": "Brâkmar",                "coords": [-26, 37]},
     {"name": "Laboratoires abandonnés",         "region": "Île des Wabbits",        "coords": [27, -14]},
     {"name": "Lac de Cania",                    "region": "Plaines de Cania",       "coords": [-3, -42]},
+    {"name": "Lac Originel",                    "region": "La Source",              "coords": [20, 67], "icon": "icon_zaap_source.png"},
     {"name": "Massif de Cania",                 "region": "Plaines de Cania",       "coords": [-13, -28]},
     {"name": "Mont des Tombeaux",               "region": "Île de Grobe",           "coords": [40, -44]},
     {"name": "Montagne des Craqueleurs",        "region": "Amakna",                 "coords": [-5, -8]},
