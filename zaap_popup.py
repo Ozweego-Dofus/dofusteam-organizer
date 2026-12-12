@@ -4,10 +4,11 @@ Clic (ou Entrée) sur un zaap -> `on_pick(nom, x, y)` (la barre envoie alors /za
 ajoute ou retire un favori. Les favoris sont toujours affichés en premier, dans l'ordre où ils ont été ajoutés ; la
 recherche filtre l'ensemble de la liste (insensible aux accents et à la casse, sur le nom, la région ou les coordonnées).
 """
+import math
 import unicodedata
 
 from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, QTimer, QElapsedTimer, QPropertyAnimation, QParallelAnimationGroup
-from PyQt6.QtGui import QGuiApplication, QPainter, QColor, QFont, QPainterPath
+from PyQt6.QtGui import QGuiApplication, QPainter, QColor, QFont, QPainterPath, QLinearGradient, QRadialGradient
 from PyQt6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                              QLabel, QStyledItemDelegate)
 
@@ -43,9 +44,16 @@ def ordered_zaaps(favs, query=""):
 def _clamp01(v): return max(0.0, min(1.0, v))
 
 
+def _mix(a, b, t):
+    """Couleur intermédiaire entre `a` (t=0) et `b` (t=1)."""
+    a, b = QColor(a), QColor(b)
+    return QColor(*(round(x + (y - x) * t) for x, y in zip((a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue()))))
+
+
 class _Rows(QStyledItemDelegate):
-    """Dessine une ligne : icône du zaap, nom, région, étoile. Applique les animations (arrivée en cascade, survol,
-    rebond de l'étoile) dont l'état est tenu par la fenêtre."""
+    """Dessine une ligne : icône du zaap, nom, région, étoile. Applique les animations (arrivée en cascade, surlignage
+    qui glisse d'un zaap à l'autre, icône qui rebondit, halo du portail, reflet, rebond de l'étoile) dont l'état est
+    tenu par la fenêtre."""
     def __init__(self, popup):
         super().__init__(popup); self.popup = popup; self._icons = {}
 
@@ -60,9 +68,27 @@ class _Rows(QStyledItemDelegate):
             self._icons[name] = pix
         return self._icons[name]
 
+    def _paint_pill(self, p, row_rect):
+        """Morceau du surlignage qui passe sur cette ligne (il glisse : il peut être à cheval sur deux lignes)."""
+        pill = self.popup.pill_rect(row_rect)
+        if pill is None or not pill.intersects(row_rect): return
+        p.save(); p.setClipRect(row_rect)
+        path = QPainterPath(); path.addRoundedRect(pill, 10, 10)
+        p.fillPath(path, QColor(255, 138, 30, 36))
+        p.setPen(QColor(255, 138, 30, 90)); p.drawPath(path)
+        p.fillRect(QRectF(pill.left(), pill.center().y() - 11, 3, 22), QColor(ACC))
+        t = self.popup.since_hover() / 520                              # reflet qui balaie la ligne une fois
+        if t < 1:
+            x = pill.left() - 80 + (pill.width() + 160) * t
+            g = QLinearGradient(x - 40, pill.top(), x + 40, pill.bottom())
+            g.setColorAt(0, QColor(255, 255, 255, 0)); g.setColorAt(0.5, QColor(255, 255, 255, 34)); g.setColorAt(1, QColor(255, 255, 255, 0))
+            p.fillPath(path, g)
+        p.restore()
+
     def paint(self, p, opt, index):
         p.save(); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         r = QRectF(opt.rect)
+        self._paint_pill(p, r)
         row = index.row()
         intro = self.popup.intro(row)
         p.setOpacity(intro); p.translate(0, (1 - intro) * 10)
@@ -75,23 +101,30 @@ class _Rows(QStyledItemDelegate):
             p.restore(); return
         z, fav, lit = index.data(_ZAAP), index.data(_FAV), self.popup.glow(data[0])
         card = r.adjusted(2, 2, -4, -2)
-        if lit > 0.001:
-            path = QPainterPath(); path.addRoundedRect(card, 9, 9)
-            p.fillPath(path, QColor(255, 138, 30, round(34 * lit)))
-            p.fillRect(QRectF(card.left(), card.center().y() - 10 * lit, 2.5, 20 * lit), QColor(ACC))
+        hovered = self.popup.current_name() == data[0]
         pix = self._icon(z.get("icon", ZAAP_ICON))
         if pix is not None:
             w, h = pix.width() / pix.devicePixelRatio(), pix.height() / pix.devicePixelRatio()
-            k = 1 + 0.10 * lit                                          # l'icône grossit légèrement au survol
-            p.drawPixmap(QRectF(card.left() + 25 - w * k / 2, card.center().y() - h * k / 2, w * k, h * k),
-                         pix, QRectF(pix.rect()))
-        tx = card.left() + 50 + 2 * lit
+            center = QPointF(card.left() + 25, card.center().y())
+            if lit > 0.001:                                             # halo turquoise qui respire, comme un portail
+                breath = 0.5 + 0.5 * math.sin(self.popup.since_hover() / 260)
+                radius = 19 + 4 * breath
+                halo = QRadialGradient(center, radius)
+                halo.setColorAt(0, QColor(40, 230, 225, round((120 + 60 * breath) * lit))); halo.setColorAt(1, QColor(40, 230, 225, 0))
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(halo); p.drawEllipse(center, radius, radius)
+            k = 1 + 0.24 * self.popup.pop(lit)                          # l'icône grossit avec un rebond…
+            t = self.popup.since_hover() / 450                          # … et se dandine à l'arrivée
+            angle = 13 * math.sin(t * 3 * math.pi) * (1 - t) if hovered and t < 1 else 0
+            p.save(); p.translate(center); p.rotate(angle)
+            p.drawPixmap(QRectF(-w * k / 2, -h * k / 2, w * k, h * k), pix, QRectF(pix.rect()))
+            p.restore()
+        tx = card.left() + 50 + 6 * lit
         tw = card.right() - 36 - tx
-        font.setPixelSize(13); font.setBold(True); p.setFont(font); p.setPen(QColor(TEXT))
+        font.setPixelSize(13); font.setBold(True); p.setFont(font); p.setPen(_mix(TEXT, "#ffb15c", lit))
         fm = p.fontMetrics()
         p.drawText(QRectF(tx, card.top() + 4, tw, 18), Qt.AlignmentFlag.AlignVCenter,
                    fm.elidedText(z["name"], Qt.TextElideMode.ElideRight, int(tw)))
-        font.setPixelSize(11); font.setBold(False); p.setFont(font); p.setPen(QColor(MUT))
+        font.setPixelSize(11); font.setBold(False); p.setFont(font); p.setPen(_mix(MUT, "#b9bcc7", lit))
         p.drawText(QRectF(tx, card.top() + 21, tw, 16), Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(z["region"], Qt.TextElideMode.ElideRight, int(tw)))
         k = self.popup.star_scale(data[0])
@@ -128,6 +161,7 @@ class ZaapQuickPopup(QFrame):
         self._clock = QElapsedTimer(); self._clock.start()
         self._glow, self._stars = {}, {}        # nom -> intensité du surlignage / début du rebond de l'étoile (ms)
         self._cascade = True; self._intro_at = 0; self._last = 0
+        self._pill_y = None; self._hover_name = None; self._hover_at = 0; self._pop_curve = ease_pop()
         self._timer = QTimer(self); self._timer.setInterval(16); self._timer.timeout.connect(self._tick)
 
         lay = QVBoxLayout(self); lay.setContentsMargins(10, 12, 10, 8); lay.setSpacing(8)
@@ -174,6 +208,24 @@ class ZaapQuickPopup(QFrame):
 
     def glow(self, name): return self._glow.get(name, 0.0)
 
+    def pop(self, lit): return self._pop_curve.valueForProgress(_clamp01(lit))
+
+    def current_name(self): return self._hover_name
+
+    def since_hover(self):
+        """Temps (ms) écoulé depuis que le surlignage est arrivé sur le zaap courant."""
+        return self._clock.elapsed() - self._hover_at
+
+    def pill_rect(self, row_rect):
+        """Surlignage en coordonnées de la liste ; `row_rect` donne la largeur d'une ligne."""
+        if self._pill_y is None: return None
+        return QRectF(row_rect.left() + 2, self._pill_y - self.list.verticalScrollBar().value() + 2, row_rect.width() - 6, 42)
+
+    def _target_y(self):
+        it = self.list.currentItem()
+        if it is None or not it.data(_DATA): return None
+        return self.list.visualItemRect(it).top() + self.list.verticalScrollBar().value()
+
     def star_scale(self, name):
         """Rebond de l'étoile après un clic."""
         if name not in self._stars: return 1.0
@@ -186,9 +238,17 @@ class ZaapQuickPopup(QFrame):
             self._last = self._clock.elapsed(); self._timer.start()
 
     def _tick(self):
-        now = self._clock.elapsed(); step = (now - self._last) / 140; self._last = now
+        now = self._clock.elapsed(); dt = now - self._last; step = dt / 160; self._last = now
         it = self.list.currentItem()
         current = it.data(_DATA)[0] if it is not None and it.data(_DATA) else None
+        if current != self._hover_name:
+            self._hover_name, self._hover_at = current, now
+        target = self._target_y()
+        if target is None: self._pill_y = None
+        elif self._pill_y is None: self._pill_y = target
+        else:                                                   # le surlignage rattrape le zaap survolé en glissant
+            self._pill_y += (target - self._pill_y) * (1 - math.exp(-dt / 55))
+            if abs(target - self._pill_y) < 0.5: self._pill_y = target
         moving = False
         for name in set(self._glow) | ({current} if current else set()):
             v, goal = self._glow.get(name, 0.0), 1.0 if name == current else 0.0
@@ -197,7 +257,11 @@ class ZaapQuickPopup(QFrame):
             if v <= 0: self._glow.pop(name, None)
             else: self._glow[name] = v
         self.list.viewport().update()
-        if not (moving or self._stars or now - self._intro_at < 520): self._timer.stop()
+        # tant qu'un zaap est surligné, le halo du portail continue de respirer
+        if not (current or moving or self._stars or now - self._intro_at < 520): self._timer.stop()
+
+    def hideEvent(self, ev):
+        self._timer.stop(); super().hideEvent(ev)
 
     # ── Contenu ─────────────────────────────────────────────────────
     def eventFilter(self, obj, ev):
@@ -240,6 +304,7 @@ class ZaapQuickPopup(QFrame):
 
     def _fill(self, animate=True):
         rows = ordered_zaaps(get_favorites(self.config), self.search.text())
+        self._pill_y = None                                     # nouvelle liste : le surlignage se replace sans glisser
         self.list.clear()
         previous = None
         for z, is_fav in rows:
