@@ -9,7 +9,7 @@ import unicodedata
 
 from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, QTimer, QElapsedTimer, QPropertyAnimation, QParallelAnimationGroup
 from PyQt6.QtGui import QGuiApplication, QPainter, QColor, QFont, QPainterPath, QLinearGradient, QRadialGradient
-from PyQt6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+from PyQt6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                              QLabel, QStyledItemDelegate)
 
 from anim import ease_out, ease_pop
@@ -95,7 +95,7 @@ class _Rows(QStyledItemDelegate):
         font = QFont(opt.font)
         data = index.data(_DATA)
         if not data:                                                    # titre de section
-            font.setPixelSize(10); font.setBold(True); font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
+            font.setPixelSize(12); font.setBold(True)
             p.setFont(font); p.setPen(QColor(MUT))
             p.drawText(r.adjusted(10, 4, -10, 0), Qt.AlignmentFlag.AlignVCenter, index.data(Qt.ItemDataRole.DisplayRole))
             p.restore(); return
@@ -139,11 +139,17 @@ class ZaapQuickPopup(QFrame):
     WIDTH, HEIGHT = 320, 440
     STAR_ZONE = 42      # largeur cliquable de l'étoile, au bord droit de la ligne
 
-    def __init__(self, config, on_pick, on_manage, parent=None):
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+    def __init__(self, config, on_pick, on_manage, parent=None, embedded=False):
+        """`embedded` : la même liste posée dans une page (page Zaap) au lieu d'une fenêtre qui s'ouvre sur la barre :
+        pas d'en-tête ni de « Gérer les favoris », la liste reste ouverte après un clic."""
+        if embedded:
+            super().__init__(parent)
+        else:
+            super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self.embedded = embedded
         self.config, self.on_pick, self.on_manage = config, on_pick, on_manage
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setStyleSheet(
             f"QLabel{{background:transparent;color:{MUT};font-size:11px;}}"
             f"QLabel#title{{color:{TEXT};font-size:15px;font-weight:700;}}"
@@ -165,14 +171,16 @@ class ZaapQuickPopup(QFrame):
         self._timer = QTimer(self); self._timer.setInterval(16); self._timer.timeout.connect(self._tick)
 
         lay = QVBoxLayout(self); lay.setContentsMargins(10, 12, 10, 8); lay.setSpacing(8)
-        head = QHBoxLayout(); head.setContentsMargins(4, 0, 4, 0); head.setSpacing(8)
+        head_box = QWidget(); head_box.setStyleSheet("background:transparent;")
+        head = QHBoxLayout(head_box); head.setContentsMargins(4, 0, 4, 0); head.setSpacing(8)
         art = load_art(ZAAP_ICON)
         if art is not None:
             logo = QLabel(); d = device_ratio(); pix = smooth_scale(art, round(24 * d)); pix.setDevicePixelRatio(d)
             logo.setPixmap(pix); head.addWidget(logo)
         title = QLabel("Zaap"); title.setObjectName("title"); head.addWidget(title); head.addStretch()
         self.count = QLabel(""); head.addWidget(self.count)
-        lay.addLayout(head)
+        lay.addWidget(head_box)
+        head_box.setVisible(not embedded)
 
         self.search = QLineEdit(); self.search.setPlaceholderText("Rechercher un zaap, une région…")
         self.search.setClearButtonEnabled(True); self.search.textChanged.connect(self._on_search)
@@ -192,7 +200,8 @@ class ZaapQuickPopup(QFrame):
         manage = QPushButton("⭐  Gérer les favoris"); manage.setCursor(Qt.CursorShape.PointingHandCursor)
         manage.clicked.connect(lambda: (self.close(), self.on_manage()))
         foot.addWidget(manage)
-        lay.addLayout(foot)
+        if not embedded: lay.addLayout(foot)
+        else: manage.hide()
         self.search.installEventFilter(self)
         self._fill()
 
@@ -260,6 +269,10 @@ class ZaapQuickPopup(QFrame):
         # tant qu'un zaap est surligné, le halo du portail continue de respirer
         if not (current or moving or self._stars or now - self._intro_at < 520): self._timer.stop()
 
+    def replay_intro(self):
+        """Rejoue l'arrivée en cascade (page Zaap : à chaque fois qu'on l'ouvre)."""
+        self._cascade = True; self._intro_at = self._clock.elapsed(); self._wake()
+
     def hideEvent(self, ev):
         self._timer.stop(); super().hideEvent(ev)
 
@@ -309,8 +322,8 @@ class ZaapQuickPopup(QFrame):
         previous = None
         for z, is_fav in rows:
             if is_fav != previous:
-                if is_fav: self._add_header("FAVORIS")
-                elif previous: self._add_header("TOUS LES ZAAPS")
+                if is_fav: self._add_header("Favoris")
+                elif previous: self._add_header("Tous les zaaps")
                 previous = is_fav
             x, y = z["coords"]
             it = QListWidgetItem()
@@ -324,7 +337,8 @@ class ZaapQuickPopup(QFrame):
     def _pick(self, item):
         data = item.data(_DATA)
         if not data: return
-        self.close(); self.on_pick(*data)
+        if not self.embedded: self.close()
+        self.on_pick(*data)
 
     def popup_at(self, anchor_widget, vertical=False):
         """Ouvre la fenêtre contre `anchor_widget` (à droite si la barre est verticale, sinon dessous ou dessus selon la

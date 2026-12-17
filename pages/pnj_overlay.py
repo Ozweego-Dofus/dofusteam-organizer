@@ -287,8 +287,8 @@ class PnjOverlay(QWidget):
         self._fill_body()
 
     def _section(self, text):
-        l = QLabel(text.upper())
-        l.setStyleSheet(self._lbl_style(10, self.th.mut) + "letter-spacing:1px;")
+        l = QLabel(text)
+        l.setStyleSheet(self._lbl_style(10, self.th.mut) + "font-weight:600;")
         return l
 
     def _fill_body(self):

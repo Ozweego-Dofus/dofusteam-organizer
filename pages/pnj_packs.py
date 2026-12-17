@@ -66,7 +66,7 @@ class PacksView(QWidget):
 
     def _title(self, text):
         t = QLabel(text)
-        t.setStyleSheet(f"color:{self.th.mut}; font-family:{FONT}; font-size:{int(11 * self.s)}px; letter-spacing:1px; background:transparent;")
+        t.setStyleSheet(f"color:{self.th.mut}; font-family:{FONT}; font-size:{int(11 * self.s)}px; font-weight:600; background:transparent;")
         return t
 
     # ── liste ──

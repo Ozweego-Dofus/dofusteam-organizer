@@ -300,9 +300,8 @@ class ClassesPage(QWidget):
         head.setContentsMargins(10, 0, 10, 0)
         head.setSpacing(8)
         for i, t in enumerate(("Effet recherché", "Combinaison d'états", "Détail de l'effet", "Sorts à enchaîner")):
-            lb = QLabel(t.upper())
-            lb.setFont(mono(9, True))
-            lb.setStyleSheet(f"color:{MUT}; letter-spacing:1.2px; background:transparent;")
+            lb = QLabel(t)
+            lb.setStyleSheet(f"color:{MUT}; font-weight:600; background:transparent;")
             head.addWidget(lb, COLS[i])
         wl.addLayout(head)
 

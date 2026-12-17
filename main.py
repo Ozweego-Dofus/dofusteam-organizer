@@ -29,7 +29,7 @@ from ui_kit import DtDialog, install_app_chrome, confirm as ui_confirm, info as 
 from updater import UpdateCheckThread, UpdateDownloadThread, can_self_update, apply_update_and_restart
 
 APP_NAME = "DofusTeam"
-VERSION  = "V3.20"
+VERSION  = "V3.21"
 
 CLASSES = ["Bellaphone","Cra","Ecaflip","Eliotrope","Eniripsa","Enutrof","Feca","Forgelance",
            "Huppermage","Iop","Osamodas","Ouginak","Pandawa","Roublard","Sacrieur",
@@ -551,7 +551,7 @@ class AccountRow(QFrame):
         # Name + class — une seule ligne, densifié
         name_lbl = QLabel(
             f"<span style='font-weight:600;font-size:12px;color:{TEXT};'>{name}</span>"
-            f"<span style='font-size:10px;color:{MUT};'>  ·  {acc.get('classe','').upper() or 'INCONNU'}</span>"
+            f"<span style='font-size:10px;color:{MUT};'>  ·  {acc.get('classe','').capitalize() or 'Classe inconnue'}</span>"
         )
         name_lbl.setStyleSheet("background:transparent;border:none;")
         name_lbl.setMinimumWidth(100)
@@ -818,7 +818,7 @@ class PresetEditor(DtDialog):
         cols=QHBoxLayout(); cols.setSpacing(16)
 
         left=QVBoxLayout(); left.setSpacing(8)
-        lt=QLabel("Personnages scannés"); lt.setStyleSheet(f"color:{MUT};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;")
+        lt=QLabel("Personnages scannés"); lt.setStyleSheet(f"color:{MUT};font-size:12px;font-weight:600;")
         left.addWidget(lt)
         lhint=QLabel("Glisse un perso à droite pour l'ajouter"); lhint.setStyleSheet(f"color:{MUT};font-size:10.5px;")
         left.addWidget(lhint)
@@ -832,7 +832,7 @@ class PresetEditor(DtDialog):
         cols.addLayout(left,stretch=1)
 
         right=QVBoxLayout(); right.setSpacing(8)
-        rt=QLabel("Dans ce preset — ordre"); rt.setStyleSheet(f"color:{MUT};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;")
+        rt=QLabel("Dans ce preset — ordre"); rt.setStyleSheet(f"color:{MUT};font-size:12px;font-weight:600;")
         right.addWidget(rt)
         rhint=QLabel("Change le numéro pour réordonner"); rhint.setStyleSheet(f"color:{MUT};font-size:10.5px;")
         right.addWidget(rhint)
@@ -1372,7 +1372,7 @@ class MiniToolbar(QWidget):
             f"QSlider::sub-page:horizontal{{border-radius:2px;background:{ACC};}}"
             f"QSlider::handle:horizontal{{width:14px;height:14px;margin:-5px 0;border-radius:7px;background:{ACC};}}")
         lay=QVBoxLayout(panel); lay.setContentsMargins(14,10,14,12); lay.setSpacing(8)
-        head=QHBoxLayout(); ttl=QLabel("Réglage de la barre"); ttl.setStyleSheet(f"color:{MUT};font-size:11px;font-weight:700;letter-spacing:1px;")
+        head=QHBoxLayout(); ttl=QLabel("Réglage de la barre"); ttl.setStyleSheet(f"color:{MUT};font-size:12px;font-weight:600;")
         head.addWidget(ttl); head.addStretch()
         x=QPushButton("✕"); x.setFixedSize(22,22); x.setCursor(Qt.CursorShape.PointingHandCursor)
         x.setStyleSheet(f"background:transparent;color:{MUT};border:none;padding:0;font-size:12px;"); x.clicked.connect(panel.close); head.addWidget(x)
@@ -2343,7 +2343,7 @@ class MainWindow(QMainWindow):
         for i in range(8):
             cell=QWidget(); cl=QVBoxLayout(cell); cl.setContentsMargins(0,0,0,0); cl.setSpacing(4)
             lbl=QLabel(f"SLOT {i+1}")
-            lbl.setStyleSheet(f"color:{MUT}; font-size:10.5px; font-weight:700; letter-spacing:1px; background:transparent;")
+            lbl.setStyleSheet(f"color:{MUT}; font-size:12px; font-weight:600; background:transparent;")
             cl.addWidget(lbl)
             inp=KeyCaptureEdit(binds[i] if i<len(binds) else "")
             inp.setFixedHeight(32)

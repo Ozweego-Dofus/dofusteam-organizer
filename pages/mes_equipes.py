@@ -7,13 +7,13 @@ des widgets autour d'elle, tout le calcul reste dans main.py/dofus_logic.
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QScrollArea, QApplication,
 )
-from PyQt6.QtCore import Qt, QSize, pyqtSignal, QMimeData, QTimer
-from PyQt6.QtGui import QIcon, QDrag
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QMimeData, QTimer, QRectF, QPointF, QVariantAnimation, QEasingCurve
+from PyQt6.QtGui import QIcon, QDrag, QPainter, QPainterPath, QColor, QPen, QFont, QLinearGradient
 
-from theme import TEXT, MUT, BG, BG2, BG3, ACC, GREEN, GOLD, BORDER, section_label, glass_card, accent_btn, ghost_btn, make_avatar, ClickableAvatar, crown_icon
+from theme import TEXT, MUT, BG, BG2, BG3, ACC, GREEN, GOLD, BORDER, section_label, glass_card, accent_btn, ghost_btn, make_avatar, ClickableAvatar, crown_icon, portrait_source, device_ratio
 
 MAX_SLOTS = 8
-CARD_W, CARD_H = 84, 100
+CARD_W, CARD_H = 132, 176
 AVATAR_SIZE = 60
 
 
@@ -35,13 +35,10 @@ def _make_header(title, subtitle):
 
 
 class TeamSlotCard(QWidget):
-    """Une position dans l'ordre d'initiative (config["custom_order"]), affichée
-    dans une seule ligne de 8. Volontairement distincte de AccountRow (qui reste
-    la ligne détaillée avec actions ▲▼/équipe/suppr) — ici un aperçu minimal :
-    numéro, avatar avec pastille en ligne, nom. Élection du chef : la tuile
-    n'a plus de bouton dédié — elle passe en mode « sélection » (armé depuis
-    le bouton « Définir le chef » du panneau Groupe) et un clic dessus émet
-    sig_leader ; un badge couronne (crown_icon) marque la tuile du chef actuel."""
+    """Une position dans l'ordre d'initiative (config["custom_order"]) : carte avec l'illustration de la classe (les
+    mêmes que sur le site), numéro, nom, classe et état de la fenêtre. Clic = homme / femme ; glisser = réordonner ;
+    en mode « sélection » (bouton « Définir le chef »), un clic élit le chef. Survol : la carte monte de 2 px et une
+    lueur orange monte du bas (même survol que les cartes du site)."""
 
     sig_leader = pyqtSignal(str)
     sig_sexe = pyqtSignal()  # sexe changé : la navbar doit refléter le nouvel avatar
@@ -52,87 +49,112 @@ class TeamSlotCard(QWidget):
         self.name = name
         self.classe = classe
         self.config = config
+        self.live = live
         self.is_leader = is_leader
+        self.pos_num = pos_num
         self._select_mode = False
+        self._drop = False
         self._press_pos = None
+        self._hover = 0.0
         self.setAcceptDrops(True)
         self.setFixedSize(CARD_W, CARD_H)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(2, 0, 2, 0)
-        lay.setSpacing(3)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Clic : homme / femme · glisser : changer l'ordre")
+        self._anim = QVariantAnimation(self, duration=320, easingCurve=QEasingCurve(QEasingCurve.Type.OutCubic))
+        self._anim.valueChanged.connect(self._on_hover_value)
 
-        num = QLabel(str(pos_num))
-        num.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        num.setStyleSheet(f"color:{MUT}; font-size:11px; font-weight:700; background:transparent;")
-        self.num_lbl = num
-        lay.addWidget(num)
+    def _on_hover_value(self, v):
+        self._hover = float(v)
+        self.update()
 
-        stack = QWidget()
-        stack.setFixedSize(AVATAR_SIZE, AVATAR_SIZE)
-        av = ClickableAvatar(stack)
-        av.setGeometry(0, 0, AVATAR_SIZE, AVATAR_SIZE)
-        av.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        av.setStyleSheet(f"background:{BG3}; border-radius:{AVATAR_SIZE//2}px;")
-        if self.config is not None:
-            av.setCursor(Qt.CursorShape.PointingHandCursor)
-            av.setToolTip("Clique pour changer le sexe de l'icône")
-            av.clicked.connect(self._on_avatar_click)
-        self.av = av
-        self._refresh_avatar()
+    def _hover_to(self, target):
+        self._anim.stop()
+        self._anim.setStartValue(self._hover)
+        self._anim.setEndValue(float(target))
+        self._anim.start()
 
-        dot = QLabel(stack)
-        dot.setGeometry(AVATAR_SIZE - 14, AVATAR_SIZE - 14, 12, 12)
-        dot.setStyleSheet(
-            f"background:{GREEN if live else '#3a4152'}; border-radius:6px; border:2px solid {BG};"
-        )
+    def enterEvent(self, e):
+        self._hover_to(1)
+        super().enterEvent(e)
 
-        if is_leader:
-            # Badge rond sombre à cheval sur l'avatar, entièrement DANS la pastille (stack) : avant, la couronne
-            # était posée à (-3,-3), donc rognée par le bord de son parent.
-            badge = QLabel(stack)
-            badge.setGeometry(AVATAR_SIZE - 24, 0, 24, 24)
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setPixmap(crown_icon(16, GOLD))
-            badge.setStyleSheet(f"background:{BG}; border:1.5px solid {GOLD}; border-radius:12px;")
-            badge.setToolTip("Chef de groupe")
-
-        av_row = QHBoxLayout()
-        av_row.addStretch()
-        av_row.addWidget(stack)
-        av_row.addStretch()
-        lay.addLayout(av_row)
-
-        name_lbl = QLabel()
-        name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        name_lbl.setStyleSheet(f"color:{TEXT}; font-size:11.5px; font-weight:600; background:transparent;")
-        fm = name_lbl.fontMetrics()
-        name_lbl.setText(fm.elidedText(name, Qt.TextElideMode.ElideRight, CARD_W))
-        lay.addWidget(name_lbl)
+    def leaveEvent(self, e):
+        self._hover_to(0)
+        super().leaveEvent(e)
 
     def set_pos_num(self, n):
-        self.num_lbl.setText(str(n))
+        self.pos_num = n
+        self.update()
 
-    def _refresh_avatar(self):
-        sexe = self.config.get("sexes",{}).get(self.name,"h") if self.config is not None else "h"
-        pix = make_avatar(self.classe or "", AVATAR_SIZE - 6, sexe)
-        if pix:
-            self.av.setPixmap(pix)
+    def _sexe(self):
+        return self.config.get("sexes", {}).get(self.name, "h") if self.config is not None else "h"
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        lift = 2 * self._hover
+        r = QRectF(1, 3 - lift, self.width() - 2, self.height() - 4)
+        path = QPainterPath(); path.addRoundedRect(r, 14, 14)
+        p.fillPath(path, QColor(BG2))
+        p.save(); p.setClipPath(path)
+        src = portrait_source(self.classe, self._sexe())
+        if src is not None:                                         # image en « cover », cadrée sur le haut (visage)
+            k = max(r.width() / src.width(), r.height() / src.height())
+            w, h = src.width() * k, src.height() * k
+            p.drawPixmap(QRectF(r.center().x() - w / 2, r.top() - (h - r.height()) * 0.15, w, h), src, QRectF(src.rect()))
         else:
-            self.av.setText("?")
-            self.av.setStyleSheet(f"color:{MUT}; font-size:20px; background:transparent;")
+            f = QFont(self.font()); f.setPixelSize(34); p.setFont(f); p.setPen(QColor(MUT))
+            p.drawText(r.adjusted(0, 0, 0, -40), Qt.AlignmentFlag.AlignCenter, "?")
+        g = QLinearGradient(0, r.top() + r.height() * 0.42, 0, r.bottom())
+        g.setColorAt(0, QColor(8, 11, 16, 0)); g.setColorAt(1, QColor(8, 11, 16, 245))
+        p.fillRect(r, g)
+        if self._hover > 0.001:                                     # lueur du jeu qui monte du bas
+            glow = QLinearGradient(0, r.bottom(), 0, r.bottom() - 70)
+            glow.setColorAt(0, QColor(255, 138, 30, round(90 * self._hover))); glow.setColorAt(1, QColor(255, 138, 30, 0))
+            p.fillRect(r, glow)
+        p.restore()
+        if self._drop or self._select_mode:
+            pen = QPen(QColor(ACC), 2 if self._drop else 1.2)
+            if self._select_mode and not self._drop: pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen); p.drawPath(path)
+        else:
+            p.setPen(QPen(QColor(255, 255, 255, 18 + round(16 * self._hover)), 1)); p.drawPath(path)
+        f = QFont(self.font())
+        f.setFamily("Outfit"); f.setPixelSize(12); f.setBold(True); p.setFont(f)     # numéro d'initiative
+        num = QRectF(r.left() + 8, r.top() + 8, 24, 20)
+        bg = QPainterPath(); bg.addRoundedRect(num, 7, 7)
+        p.fillPath(bg, QColor(8, 11, 16, 200)); p.setPen(QColor(255, 255, 255, 40)); p.drawPath(bg)
+        p.setPen(QColor(TEXT)); p.drawText(num, Qt.AlignmentFlag.AlignCenter, str(self.pos_num))
+        if self.is_leader:                                          # étiquette « Chef »
+            f2 = QFont(self.font()); f2.setPixelSize(11); f2.setBold(True); p.setFont(f2)
+            tw = p.fontMetrics().horizontalAdvance("Chef") + 30
+            tag = QRectF(r.right() - 8 - tw, r.top() + 8, tw, 20)
+            tp = QPainterPath(); tp.addRoundedRect(tag, 7, 7)
+            p.fillPath(tp, QColor(255, 138, 30, 225))
+            p.drawPixmap(QRectF(tag.left() + 6, tag.top() + 3, 14, 14), (cp := crown_icon(14, "#1b1209")), QRectF(cp.rect()))
+            p.setPen(QColor("#1b1209")); p.drawText(tag.adjusted(22, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter, "Chef")
+        f.setPixelSize(14); f.setBold(True); p.setFont(f); p.setPen(QColor(TEXT))
+        fm = p.fontMetrics()
+        p.drawText(QRectF(r.left() + 10, r.bottom() - 42, r.width() - 20, 20), Qt.AlignmentFlag.AlignVCenter,
+                   fm.elidedText(self.name, Qt.TextElideMode.ElideRight, int(r.width() - 20)))
+        f3 = QFont(self.font()); f3.setFamily("DM Sans"); f3.setPixelSize(11); p.setFont(f3)
+        x = r.left() + 10
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(GREEN if self.live else "#3a4152"))
+        p.drawEllipse(QPointF(x + 3.5, r.bottom() - 13), 3.5, 3.5)
+        cls = (self.classe or "Classe ?").capitalize()
+        sub = f"{cls} · {'ouverte' if self.live else 'fermée'}"
+        p.setPen(QColor(MUT))
+        p.drawText(QRectF(x + 12, r.bottom() - 22, r.width() - 32, 18), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(sub, Qt.TextElideMode.ElideRight, int(r.width() - 32)))
+        p.end()
 
     def _toggle_sexe(self):
         sexes = self.config.get("sexes",{})
         sexes[self.name] = "f" if sexes.get(self.name,"h")=="h" else "h"
         self.config.set("sexes",sexes); self.config.save()
-        self._refresh_avatar()
+        self.update()
         self.sig_sexe.emit()
-
-    def _on_avatar_click(self):
-        if self._select_mode:
-            self.sig_leader.emit(self.name)
-        else:
-            self._toggle_sexe()
 
     def mousePressEvent(self, e):
         if self._select_mode and e.button() == Qt.MouseButton.LeftButton:
@@ -141,6 +163,12 @@ class TeamSlotCard(QWidget):
         if e.button() == Qt.MouseButton.LeftButton:
             self._press_pos = e.position().toPoint()
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._press_pos is not None and e.button() == Qt.MouseButton.LeftButton and self.config is not None:
+            self._press_pos = None
+            self._toggle_sexe()
+        super().mouseReleaseEvent(e)
 
     def mouseMoveEvent(self, e):
         if self._select_mode or self._press_pos is None or not (e.buttons() & Qt.MouseButton.LeftButton):
@@ -163,7 +191,7 @@ class TeamSlotCard(QWidget):
             return
         if e.mimeData().hasText() and e.mimeData().text() != self.name:
             e.acceptProposedAction()
-            self.setStyleSheet(f"TeamSlotCard {{ background:rgba(255,138,30,0.1); border:2px solid {ACC}; border-radius:8px; }}")
+            self._drop = True; self.update()
 
     def dragMoveEvent(self, e):
         if self._select_mode:
@@ -171,20 +199,16 @@ class TeamSlotCard(QWidget):
         src = e.mimeData().text() if e.mimeData().hasText() else ""
         if not src or src == self.name:
             return
-        # Pas de déplacement live des tuiles ici : dragMoveEvent est appelé
-        # DEPUIS la boucle imbriquée de QDrag.exec(), et reparenter des widgets
-        # dans le QGridLayout à ce moment-là (même différé d'un QTimer.singleShot(0),
-        # qui tourne quand même dans cette même boucle imbriquée) corrompt l'état
-        # drag/drop de Qt : le drop finit par être silencieusement annulé et la
-        # tuile revient à sa place d'origine au relâchement. Le réordonnancement
-        # réel se fait uniquement dans dropEvent, une fois la boucle terminée.
+        # Pas de déplacement live des tuiles ici : dragMoveEvent est appelé DEPUIS la boucle imbriquée de QDrag.exec(),
+        # et reparenter des widgets à ce moment-là corrompt l'état drag/drop de Qt (drop annulé en silence).
+        # Le réordonnancement réel se fait uniquement dans dropEvent.
         e.acceptProposedAction()
 
     def dragLeaveEvent(self, e):
-        self.set_select_mode(self._select_mode)
+        self._drop = False; self.update()
 
     def dropEvent(self, e):
-        self.set_select_mode(self._select_mode)
+        self._drop = False; self.update()
         src = e.mimeData().text()
         if src and src != self.name:
             after = e.position().x() > self.width() / 2
@@ -193,42 +217,28 @@ class TeamSlotCard(QWidget):
 
     def set_select_mode(self, on):
         self._select_mode = on
-        self.setCursor(Qt.CursorShape.PointingHandCursor if on else Qt.CursorShape.ArrowCursor)
-        # Sélecteur de classe (TeamSlotCard { ... }) plutôt qu'une déclaration
-        # nue : une déclaration sans sélecteur s'applique aussi à tous les
-        # enfants (labels, avatar...) et faisait apparaître plein de petits
-        # pointillés orange sur chaque sous-widget de la tuile.
-        self.setStyleSheet(
-            f"TeamSlotCard {{ background:rgba(255,138,30,0.08); border:1px dashed {ACC}; border-radius:8px; }}"
-            if on else
-            "TeamSlotCard { background:transparent; border:none; }"
-        )
+        self.setToolTip("Clique pour en faire le chef" if on else "Clic : homme / femme · glisser : changer l'ordre")
+        self.update()
 
 
 class _EmptySlot(QWidget):
+    """Place libre : cadre en pointillés, même taille que les cartes."""
     def __init__(self, pos_num, parent=None):
         super().__init__(parent)
+        self.pos_num = pos_num
         self.setFixedSize(CARD_W, CARD_H)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(2, 0, 2, 0)
-        lay.setSpacing(3)
-        num = QLabel(str(pos_num))
-        num.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        num.setStyleSheet(f"color:{MUT}; font-size:11px; font-weight:700; background:transparent;")
-        lay.addWidget(num)
-        circle = QLabel("+")
-        circle.setFixedSize(AVATAR_SIZE, AVATAR_SIZE)
-        circle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        circle.setStyleSheet(
-            f"color:{MUT}; font-size:18px; background:transparent; border:1px dashed {BORDER}; border-radius:{AVATAR_SIZE//2}px;"
-        )
-        row = QHBoxLayout(); row.addStretch(); row.addWidget(circle); row.addStretch()
-        lay.addLayout(row)
-        free = QLabel("Libre")
-        free.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        free.setStyleSheet(f"color:{MUT}; font-size:10.5px; background:transparent;")
-        lay.addWidget(free)
-        lay.addStretch()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(1, 3, self.width() - 2, self.height() - 4)
+        pen = QPen(QColor(255, 255, 255, 34), 1); pen.setStyle(Qt.PenStyle.DashLine)
+        p.setPen(pen); p.drawRoundedRect(r, 14, 14)
+        f = QFont(self.font()); f.setPixelSize(26); p.setFont(f); p.setPen(QColor(MUT))
+        p.drawText(r.adjusted(0, 0, 0, -18), Qt.AlignmentFlag.AlignCenter, "+")
+        f.setPixelSize(12); p.setFont(f)
+        p.drawText(r.adjusted(0, 34, 0, 0), Qt.AlignmentFlag.AlignCenter, "Libre")
+        p.end()
 
 
 class _PresetPill(QPushButton):
@@ -331,7 +341,7 @@ class MesEquipesPage(QWidget):
         info.setToolTip("Ordre dans lequel les personnages sont ciblés au tour par tour (touches Suivant/Précédent).")
         order_header.addWidget(info)
         order_header.addStretch()
-        order_header.addWidget(ghost_btn("✏ Modifier l'ordre", self._edit_order))
+        order_header.addWidget(ghost_btn("Modifier l'ordre", self._edit_order))
         llay.addLayout(order_header)
 
         # 2 lignes de 4 — tient dans la largeur minimale de la fenêtre sans

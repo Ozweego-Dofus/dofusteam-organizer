@@ -16,22 +16,22 @@ from theme import MUT, mono, load_icon
 ICON_SIZE = 22
 
 GROUPS = [
-    ("ORGANISER", [
+    ("Organiser", [
         ("mes_equipes", "  Mes équipes", "icon_group.png"),
         ("raccourcis", "  Raccourcis", "icon_keys.png"),
     ]),
-    ("OUTILS", [
+    ("Outils", [
         ("chasse_tresor", "  Chasse au trésor", "carte.png"),
         ("pnj", "  PNJ", "icon_dofusteam.png"),
         ("zaap_menu", "  Zaap", "icon_zaap.png"),
     ]),
-    ("DONJON", [
+    ("Donjon", [
         ("donjons", "  Donjons", "donjon.png"),
     ]),
-    ("CLASSES", [
+    ("Classes", [
         ("classes", "  Classes", "huppermage.png"),
     ]),
-    ("SYSTÈME", [
+    ("Système", [
         ("calibration", "  Calibration", "icon_calib.png"),
         ("parametres", "  Paramètres", "icon_settings.png"),
     ]),

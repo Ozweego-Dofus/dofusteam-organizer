@@ -194,8 +194,8 @@ class DtDialog(QDialog):
 
     def section(self, text: str) -> QLabel:
         """Petit titre de section (majuscules espacées) à insérer dans le corps."""
-        lbl = QLabel(text.upper())
-        lbl.setStyleSheet(f"color:{MUT}; font-size:10px; font-weight:700; letter-spacing:1.4px; background:transparent;")
+        lbl = QLabel(text)
+        lbl.setStyleSheet(f"color:{MUT}; font-size:12px; font-weight:600; background:transparent;")
         return lbl
 
     def center_on(self, parent):

@@ -96,14 +96,14 @@ QStackedWidget > QWidget {{ background:transparent; }}
 # de style scoped par objectName pour la nouvelle nav (sidebar + QStackedWidget).
 SIDEBAR_STYLE = f"""
 #Sidebar {{ background:transparent; border:none; }}   /* fond peint par Sidebar.paintEvent (theme.paint_panel) */
-#SidebarGroupLabel {{ color:{MUT}; font-size:10px; font-weight:700; letter-spacing:1.5px;
+#SidebarGroupLabel {{ color:{MUT}; font-size:11.5px; font-weight:600;
     background:transparent; padding:14px 16px 4px 16px; }}
 #SidebarItem {{ background:transparent; color:{MUT}; border:none; border-radius:11px;
     text-align:left; padding:9px 14px; font-size:12.5px; font-weight:600; }}
 #SidebarItem:hover {{ background:rgba(255,255,255,0.07); color:{TEXT}; }}
-#SidebarItem[active="true"] {{ background:rgba(255,138,30,0.12); color:{ACC}; }}
+#SidebarItem[active="true"] {{ background:rgba(255,138,30,0.10); color:{TEXT}; border-left:3px solid {ACC}; border-top-left-radius:2px; border-bottom-left-radius:2px; }}
 #PageHeader {{ background:transparent; border:none; }}
-#PageTitle {{ color:{TEXT}; font-size:18px; font-weight:700; font-family:'Space Mono',monospace;
+#PageTitle {{ color:{TEXT}; font-size:24px; font-weight:600; font-family:'Outfit','DM Sans',sans-serif;
     background:transparent; }}
 #PageSubtitle {{ color:{MUT}; font-size:12px; background:transparent; }}
 """
@@ -117,9 +117,8 @@ def mono(size=11, bold=False):
 
 def section_label(text):
     """Titre de section discret — sans puce, séparation par soulignement fin."""
-    lbl = QLabel(text.upper())
-    lbl.setFont(mono(9, True))
-    lbl.setStyleSheet(f"color:{MUT}; letter-spacing:1.5px; background:transparent;")
+    lbl = QLabel(text[:1].upper() + text[1:].lower() if text.isupper() else text)
+    lbl.setStyleSheet(f"color:{MUT}; font-size:12.5px; font-weight:600; background:transparent;")
     return lbl
 
 
@@ -300,13 +299,64 @@ def crown_icon(size=16, color=GOLD):
     return svg_pixmap(_CROWN_SVG, size, color)
 
 
+class PrimaryButton(QPushButton):
+    """Bouton principal de la charte (comme le site) : fond sombre chaud et contour fin dont la lumière fait le tour
+    en 9 s. Le dessin du contour est fait à la main (QConicalGradient), le reste reste du QSS."""
+    _buttons = []
+    _timer = None
+    _angle = 0.0
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(
+            f"QPushButton {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2a1a0c,stop:1 #1b1209); color:{TEXT};"
+            f" border:none; border-radius:10px; padding:8px 16px 8px 12px; font-weight:700; font-size:12.5px; }}"
+            f"QPushButton:hover {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #35210f,stop:1 #22160b); }}"
+            f"QPushButton:pressed {{ background:#1b1209; }}")
+        PrimaryButton._buttons.append(self)
+        if PrimaryButton._timer is None:                 # une seule horloge pour tous les boutons principaux
+            from PyQt6.QtCore import QTimer
+            PrimaryButton._timer = QTimer()
+            PrimaryButton._timer.setInterval(40)
+            PrimaryButton._timer.timeout.connect(PrimaryButton._tick)
+            PrimaryButton._timer.start()
+
+    @staticmethod
+    def _tick():
+        PrimaryButton._angle = (PrimaryButton._angle - 360 * 0.04 / 9) % 360
+        alive = []
+        for b in PrimaryButton._buttons:
+            try:
+                if b.isVisible(): b.update()
+                alive.append(b)
+            except RuntimeError:                         # widget C++ déjà détruit
+                pass
+        PrimaryButton._buttons = alive
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        from PyQt6.QtGui import QConicalGradient, QPainterPath, QPen, QColor
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        g = QConicalGradient(r.center(), PrimaryButton._angle)
+        g.setColorAt(0.00, QColor(255, 177, 92, 255)); g.setColorAt(0.12, QColor(255, 138, 30, 200))
+        g.setColorAt(0.40, QColor(255, 138, 30, 50)); g.setColorAt(0.88, QColor(255, 138, 30, 50))
+        g.setColorAt(1.00, QColor(255, 177, 92, 255))
+        path = QPainterPath(); path.addRoundedRect(r, 10, 10)
+        p.setPen(QPen(g, 1)); p.drawPath(path); p.end()
+
+
 def accent_btn(text, fn, color=ACC, icon_file=None, icon_size=22):
-    b = QPushButton(text)
-    padding = f"8px 16px 8px 12px" if icon_file else "6px 16px"
-    b.setStyleSheet(
-        f"background:{color}; color:{BG}; border:none; border-radius:6px;"
-        f"padding:{padding}; font-weight:700; font-size:12px;"
-    )
+    if color == ACC:
+        b = PrimaryButton(text)
+    else:
+        b = QPushButton(text)
+        padding = "8px 16px 8px 12px" if icon_file else "6px 16px"
+        b.setStyleSheet(
+            f"background:{color}; color:{BG}; border:none; border-radius:10px;"
+            f"padding:{padding}; font-weight:700; font-size:12px;"
+        )
     if icon_file:
         icon = load_icon(icon_file, icon_size)
         if icon:
@@ -318,9 +368,11 @@ def accent_btn(text, fn, color=ACC, icon_file=None, icon_size=22):
 
 def ghost_btn(text, fn):
     b = QPushButton(text)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setStyleSheet(
-        f"background:transparent; color:{MUT}; border:1px solid {BORDER};"
-        f"border-radius:6px; padding:5px 12px; font-size:12px;"
+        f"QPushButton {{ background:{BG3}; color:{TEXT}; border:1px solid {BORDER2};"
+        f"border-radius:10px; padding:6px 12px; font-size:12px; font-weight:600; }}"
+        f"QPushButton:hover {{ background:{BG4}; }}"
     )
     b.clicked.connect(fn)
     return b
@@ -398,6 +450,25 @@ def avatar_source(classe, sexe="h"):
     return None
 
 
+_portrait_cache = {}
+
+
+def portrait_source(classe, sexe="h"):
+    """Illustration de classe en buste (skin/portraits/<classe>_<h|f>.jpg, les mêmes que sur le site), ou None."""
+    if not classe:
+        return None
+    key = (classe.lower(), sexe)
+    if key not in _portrait_cache:
+        pm = None
+        for s in (sexe, "h", "f"):
+            p = SKIN_DIR / "portraits" / f"{classe.lower()}_{s}.jpg"
+            if p.exists():
+                pm = QPixmap(str(p))
+                break
+        _portrait_cache[key] = None if pm is None or pm.isNull() else pm
+    return _portrait_cache[key]
+
+
 def load_fonts():
     """Charge DM Sans et Space Mono livrées avec l'application (mêmes polices que le site), à appeler une fois
     après la création de QApplication."""
@@ -406,5 +477,5 @@ def load_fonts():
     d = RES_DIR / "fonts"
     if not d.exists():
         return
-    for f in sorted(d.glob("*.ttf")):
+    for f in sorted(d.glob("*.ttf")):   # DM Sans, Space Mono, Outfit (titres, comme le site)
         QFontDatabase.addApplicationFont(str(f))

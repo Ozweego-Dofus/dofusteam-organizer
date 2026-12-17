@@ -481,7 +481,7 @@ class BossNotesDialog(QDialog):
         bl.setSpacing(10)
 
         notes_title = QLabel("Mes notes")
-        notes_title.setStyleSheet(f"color:{MUT}; font-size:10px; font-weight:700; letter-spacing:1px; background:transparent; border:none;")
+        notes_title.setStyleSheet(f"color:{MUT}; font-size:12px; font-weight:600; background:transparent; border:none;")
         bl.addWidget(notes_title)
 
         self.notes = QTextEdit()
@@ -497,7 +497,7 @@ class BossNotesDialog(QDialog):
         # ── Galerie d'images en vrac ─────────────────────────────────────
         img_row = QHBoxLayout()
         img_title = QLabel("Autres images")
-        img_title.setStyleSheet(f"color:{MUT}; font-size:10px; font-weight:700; letter-spacing:1px; background:transparent; border:none;")
+        img_title.setStyleSheet(f"color:{MUT}; font-size:12px; font-weight:600; background:transparent; border:none;")
         img_row.addWidget(img_title)
         img_row.addStretch()
         img_row.addWidget(ghost_btn("Coller", self._paste_image))
